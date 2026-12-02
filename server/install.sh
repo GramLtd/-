@@ -202,5 +202,8 @@ cat <<EOF
 
 $(cat keys/server_public.pem)
 
+  Apps: put this key into clients/server_public.pem on GitHub (branch claude/gallant-hawking-o0j2mu),
+  the Android APK and iOS IPA are then built automatically (GitHub -> Releases).
+
   Keep $SECRETS and $LARPGRAM_DIR/keys private (backups only).
 EOF
