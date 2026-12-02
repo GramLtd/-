@@ -3,7 +3,7 @@ name: LarpGram Android
 on:
   push:
     branches: [claude/gallant-hawking-o0j2mu]
-    paths: ["clients/**", ".github/workflows/android.yml"]
+    paths: ["clients/**", "!clients/ios/**", ".github/workflows/android.yml"]
   workflow_dispatch:
     inputs:
       host:
