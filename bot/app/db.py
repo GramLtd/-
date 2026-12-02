@@ -1,0 +1,76 @@
+from datetime import datetime
+
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy.ext.asyncio import AsyncAttrs, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .config import settings
+
+engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+Session = async_sessionmaker(engine, expire_on_commit=False)
+
+
+class Base(AsyncAttrs, DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # telegram user id
+    username: Mapped[str | None] = mapped_column(String(64))
+    first_name: Mapped[str | None] = mapped_column(String(128))
+    lang: Mapped[str] = mapped_column(String(2), default="ru")
+    notify: Mapped[bool] = mapped_column(Boolean, default=True)
+    stars: Mapped[int] = mapped_column(Integer, default=0)       # internal LarpGram stars
+    ton_nano: Mapped[int] = mapped_column(BigInteger, default=0)  # internal TON balance
+    referrer_id: Mapped[int | None] = mapped_column(BigInteger)
+    referrals: Mapped[int] = mapped_column(Integer, default=0)
+    last_daily: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Number(Base):
+    __tablename__ = "numbers"
+    phone: Mapped[str] = mapped_column(String(20), primary_key=True)  # digits only, e.g. 79291234567
+    owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # free | paid
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    method: Mapped[str] = mapped_column(String(8))   # xtr | ton | balance
+    purpose: Mapped[str] = mapped_column(String(64))  # "number:888..." | "topup:500"
+    amount: Mapped[int] = mapped_column(BigInteger)   # stars or nanoton
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending|paid|expired
+    comment: Mapped[str | None] = mapped_column(String(32), unique=True)
+    external_id: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(256))
+
+
+async def init_db() -> None:
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+async def get_setting(session, key: str, default: int) -> int:
+    row = await session.get(Setting, key)
+    return int(row.value) if row else default
+
+
+async def set_setting(session, key: str, value: int) -> None:
+    row = await session.get(Setting, key)
+    if row:
+        row.value = str(value)
+    else:
+        session.add(Setting(key=key, value=str(value)))

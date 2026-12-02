@@ -1,0 +1,20 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://larp:${POSTGRES_PASSWORD}@botdb:5432/larpbot
+    ports:
+      - "127.0.0.1:8088:8088"   # API only for the LarpGram server on this host
+    depends_on: [botdb]
+  botdb:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: larp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: larpbot
+    volumes: [botdb:/var/lib/postgresql/data]
+volumes:
+  botdb:
