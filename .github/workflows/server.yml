@@ -1,0 +1,25 @@
+name: LarpGram server build check
+
+on:
+  push:
+    branches: [claude/gallant-hawking-o0j2mu]
+    paths: ["server/patches/**", "server/docker-compose.larpgram.yml", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: MyTelegram source + LarpGram patch
+        run: |
+          git clone -q --depth 1 -b v0.45.232.1030 https://github.com/loyldg/mytelegram mt
+          git -C mt apply --whitespace=nowarn ../server/patches/larpgram-mytelegram.patch
+      - name: Build the patched images (same as install.sh on the VPS)
+        working-directory: mt/source
+        run: |
+          for s in messenger-command-server messenger-query-server sms-sender; do
+            docker build -q -f ../build/docker/Dockerfile-mytelegram-$s -t larpgram/$s:check .
+          done
+          docker images | grep larpgram
