@@ -42,6 +42,7 @@ class Broadcast(StatesGroup):
 async def cb_adm(c: CallbackQuery):
     await show(c, HELP, K.kb([
         [B(text="📊 Статистика", callback_data="adm:stats")],
+        [B(text="🎁 Подарки и NFT", callback_data="ag")],
         [B(text="📣 Рассылка", callback_data="adm:bc")],
         K.back("ru"),
     ]))

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     # Optional self-hosted Bot API server (https://github.com/tdlib/telegram-bot-api)
     telegram_api_url: str = ""
 
+    # LarpGram server (MTProto) for uploading gift stickers from the admin panel
+    larpgram_server: str = "gateway-server:20443"
+    server_pubkey_path: str = "/keys/server_public.pem"
+    data_dir: str = "/data"
+
     server_name: str = "LarpGram"
     support_username: str = ""
 

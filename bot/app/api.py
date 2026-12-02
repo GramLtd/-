@@ -193,8 +193,8 @@ async def gifts_admin_attr(request, d):
         return {"id": a.id}
 
 
-async def admin_system_number(request: web.Request):
-    """Create (once) the service account number used by the gift seeder."""
+async def ensure_system_number() -> str:
+    """Create (once) the service account number used to upload gift stickers."""
     async with Session() as s:
         if not await s.get(User, SYSTEM_USER_ID):
             s.add(User(id=SYSTEM_USER_ID, first_name="LarpGram", lang="en", notify=False))
@@ -202,11 +202,19 @@ async def admin_system_number(request: web.Request):
         if not await s.get(Number, SYSTEM_PHONE):
             s.add(Number(phone=SYSTEM_PHONE, owner_id=SYSTEM_USER_ID, kind="paid"))
         await s.commit()
-    return web.json_response({"ok": True, "phone": SYSTEM_PHONE})
+    return SYSTEM_PHONE
+
+
+def pop_system_code() -> str | None:
+    return _system_codes.pop(SYSTEM_PHONE, None)
+
+
+async def admin_system_number(request: web.Request):
+    return web.json_response({"ok": True, "phone": await ensure_system_number()})
 
 
 async def admin_system_code(request: web.Request):
-    code = _system_codes.pop(SYSTEM_PHONE, None)
+    code = pop_system_code()
     return web.json_response({"ok": code is not None, "code": code})
 
 

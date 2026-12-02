@@ -80,6 +80,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://larp:${LARPGRAM_BOTDB_PASSWORD}@botdb:5432/larpbot
       API_SECRET: ${LARPGRAM_API_SECRET}
+    volumes:
+      - ./data/bot:/data                                   # service-account session
+      - ${LARPGRAM_DIR}/keys/server_public.pem:/keys/server_public.pem:ro
     ports:
       - "127.0.0.1:8088:8088"   # only for the gift seeder on this host
     depends_on: [botdb]

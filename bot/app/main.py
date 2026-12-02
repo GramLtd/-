@@ -11,7 +11,7 @@ from aiohttp import web
 from .api import build_app
 from .config import settings
 from .db import init_db
-from .handlers import admin, shop, user
+from .handlers import admin, gifts_admin, shop, user
 from .middleware import UserMiddleware
 
 
@@ -25,7 +25,7 @@ async def main():
     dp = Dispatcher()
     dp.message.outer_middleware(UserMiddleware())
     dp.callback_query.outer_middleware(UserMiddleware())
-    dp.include_routers(admin.router, shop.router, user.router)
+    dp.include_routers(admin.router, gifts_admin.router, shop.router, user.router)
 
     runner = web.AppRunner(build_app(bot))
     await runner.setup()
