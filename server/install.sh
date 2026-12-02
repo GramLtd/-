@@ -192,6 +192,12 @@ done
 
 [ -n "$SEEDED" ] || die "Gift upload failed. The server runs, re-run this script later to retry: bash $0"
 
+# ---------------------------------------------------------------- firewall
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+  for port in 20443 20543 20643 20644 30443 30444; do ufw allow "$port/tcp" >/dev/null; done
+  say "ufw: opened the MTProto/WebSocket ports"
+fi
+
 # ---------------------------------------------------------------- done
 say "LarpGram is running"
 cat <<EOF
