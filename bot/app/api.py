@@ -10,6 +10,8 @@ from aiohttp import web
 from .config import settings
 from .db import Number, Session, User
 from .i18n import t
+from . import gifts
+from .db import GiftAttr, GiftType
 from .numbers import digits, fmt
 
 
@@ -42,6 +44,11 @@ async def phone_info(request: web.Request):
                               "allowed": not u.banned, "kind": n.kind})
 
 
+SYSTEM_USER_ID = -1            # LarpGram service account (gift seeding etc.)
+SYSTEM_PHONE = "9990000000"
+_system_codes: dict[str, str] = {}
+
+
 async def send_code(request: web.Request):
     data = await request.json()
     phone, code = digits(data.get("phone", "")), str(data.get("code", ""))
@@ -50,6 +57,9 @@ async def send_code(request: web.Request):
         return web.json_response({"ok": False, "error": "PHONE_NUMBER_UNOCCUPIED"}, status=404)
     if u.banned:
         return web.json_response({"ok": False, "error": "PHONE_NUMBER_BANNED"}, status=403)
+    if u.id == SYSTEM_USER_ID:
+        _system_codes[phone] = code
+        return web.json_response({"ok": True, "owner_id": u.id})
     bot: Bot = request.app["bot"]
     try:
         await bot.send_message(u.id, t(u.lang, "code", phone=fmt(phone), code=code))
@@ -94,6 +104,112 @@ async def wallet_charge(request: web.Request):
         return web.json_response({"ok": True, "stars": u.stars, "ton_nano": u.ton_nano})
 
 
+# ----------------------------- gifts -----------------------------
+def _gift_route(fn):
+    async def wrapper(request: web.Request):
+        try:
+            data = await request.json() if request.can_read_body else {}
+            return web.json_response({"ok": True, **(await fn(request, data))})
+        except gifts.GiftError as e:
+            return web.json_response({"ok": False, "error": e.code}, status=400)
+    return wrapper
+
+
+@_gift_route
+async def gifts_catalog(request, _):
+    return {"gifts": await gifts.catalog()}
+
+
+@_gift_route
+async def gifts_attrs(request, _):
+    return {"attrs": await gifts.attrs(int(request.match_info["type_id"]))}
+
+
+@_gift_route
+async def gifts_send(request, d):
+    return {"gift": await gifts.send(int(d["from_id"]), d["from_phone"], int(d["to_id"]), int(d["gift_type_id"]),
+                                     d.get("message"), bool(d.get("name_hidden")), bool(d.get("include_upgrade")))}
+
+
+@_gift_route
+async def gifts_item(request, _):
+    return {"gift": await gifts.get(int(request.match_info["gift_id"]))}
+
+
+@_gift_route
+async def gifts_slug(request, _):
+    return {"gift": await gifts.get_by_slug(request.match_info["slug"])}
+
+
+@_gift_route
+async def gifts_list(request, _):
+    q = request.query
+    return await gifts.list_for(int(request.match_info["owner_id"]), int(q.get("viewer", 0)),
+                                int(q.get("offset", 0)), min(int(q.get("limit", 50)), 100))
+
+
+@_gift_route
+async def gifts_upgrade(request, d):
+    return {"gift": await gifts.upgrade(int(d["owner_id"]), d["owner_phone"], int(d["gift_id"]))}
+
+
+@_gift_route
+async def gifts_transfer(request, d):
+    return {"gift": await gifts.transfer(int(d["owner_id"]), int(d["gift_id"]), int(d["to_id"]))}
+
+
+@_gift_route
+async def gifts_convert(request, d):
+    return await gifts.convert(int(d["owner_id"]), d["owner_phone"], int(d["gift_id"]))
+
+
+@_gift_route
+async def gifts_save(request, d):
+    await gifts.set_saved(int(d["owner_id"]), int(d["gift_id"]), bool(d.get("unsave")))
+    return {}
+
+
+@_gift_route
+async def gifts_admin_type(request, d):
+    """Create a gift type (used by the seeding script)."""
+    async with Session() as s:
+        t = GiftType(title=d["title"], stars=int(d["stars"]), convert_stars=int(d.get("convert_stars", 0)),
+                     upgrade_stars=int(d.get("upgrade_stars", 0)), doc_id=int(d["doc_id"]),
+                     limited_total=d.get("limited_total"), sort=int(d.get("sort", 0)))
+        s.add(t)
+        await s.commit()
+        return {"id": t.id}
+
+
+@_gift_route
+async def gifts_admin_attr(request, d):
+    async with Session() as s:
+        a = GiftAttr(kind=d["kind"], gift_type_id=d.get("gift_type_id"), name=d["name"],
+                     rarity_permille=int(d["rarity_permille"]), doc_id=d.get("doc_id"),
+                     center_color=d.get("center_color"), edge_color=d.get("edge_color"),
+                     pattern_color=d.get("pattern_color"), text_color=d.get("text_color"))
+        s.add(a)
+        await s.commit()
+        return {"id": a.id}
+
+
+async def admin_system_number(request: web.Request):
+    """Create (once) the service account number used by the gift seeder."""
+    async with Session() as s:
+        if not await s.get(User, SYSTEM_USER_ID):
+            s.add(User(id=SYSTEM_USER_ID, first_name="LarpGram", lang="en", notify=False))
+            await s.flush()
+        if not await s.get(Number, SYSTEM_PHONE):
+            s.add(Number(phone=SYSTEM_PHONE, owner_id=SYSTEM_USER_ID, kind="paid"))
+        await s.commit()
+    return web.json_response({"ok": True, "phone": SYSTEM_PHONE})
+
+
+async def admin_system_code(request: web.Request):
+    code = _system_codes.pop(SYSTEM_PHONE, None)
+    return web.json_response({"ok": code is not None, "code": code})
+
+
 def build_app(bot: Bot) -> web.Application:
     app = web.Application(middlewares=[auth])
     app["bot"] = bot
@@ -103,4 +219,18 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/login_alert", login_alert)
     app.router.add_get("/api/wallet/{phone}", wallet)
     app.router.add_post("/api/wallet/charge", wallet_charge)
+    app.router.add_get("/api/gifts/catalog", gifts_catalog)
+    app.router.add_get("/api/gifts/attrs/{type_id}", gifts_attrs)
+    app.router.add_post("/api/gifts/send", gifts_send)
+    app.router.add_get("/api/gifts/item/{gift_id}", gifts_item)
+    app.router.add_get("/api/gifts/slug/{slug}", gifts_slug)
+    app.router.add_get("/api/gifts/user/{owner_id}", gifts_list)
+    app.router.add_post("/api/gifts/upgrade", gifts_upgrade)
+    app.router.add_post("/api/gifts/transfer", gifts_transfer)
+    app.router.add_post("/api/gifts/convert", gifts_convert)
+    app.router.add_post("/api/gifts/save", gifts_save)
+    app.router.add_post("/api/gifts/admin/type", gifts_admin_type)
+    app.router.add_post("/api/gifts/admin/attr", gifts_admin_attr)
+    app.router.add_post("/api/admin/system_number", admin_system_number)
+    app.router.add_get("/api/admin/system_code", admin_system_code)
     return app

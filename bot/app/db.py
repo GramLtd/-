@@ -74,3 +74,59 @@ async def set_setting(session, key: str, value: int) -> None:
         row.value = str(value)
     else:
         session.add(Setting(key=key, value=str(value)))
+
+
+# ---------------------------------------------------------------------------
+# LarpGram gifts. Exist only inside LarpGram; no real-world value.
+# User ids here are LarpGram (messenger) user ids, not Telegram ids.
+# ---------------------------------------------------------------------------
+class GiftType(Base):
+    __tablename__ = "gift_types"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(64))
+    stars: Mapped[int] = mapped_column(Integer)            # price
+    convert_stars: Mapped[int] = mapped_column(Integer)    # refund when converted
+    upgrade_stars: Mapped[int] = mapped_column(Integer)    # price of NFT upgrade
+    doc_id: Mapped[int] = mapped_column(BigInteger)        # sticker document id on the server
+    limited_total: Mapped[int | None] = mapped_column(Integer)
+    sold: Mapped[int] = mapped_column(Integer, default=0)
+    upgraded: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class GiftAttr(Base):
+    """NFT attributes: model (per gift type), pattern and backdrop (shared)."""
+    __tablename__ = "gift_attrs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(10))           # model | pattern | backdrop
+    gift_type_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    rarity_permille: Mapped[int] = mapped_column(Integer)
+    doc_id: Mapped[int | None] = mapped_column(BigInteger)  # model / pattern sticker
+    # backdrop colors (0xRRGGBB)
+    center_color: Mapped[int | None] = mapped_column(Integer)
+    edge_color: Mapped[int | None] = mapped_column(Integer)
+    pattern_color: Mapped[int | None] = mapped_column(Integer)
+    text_color: Mapped[int | None] = mapped_column(Integer)
+
+
+class UserGift(Base):
+    __tablename__ = "user_gifts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    gift_type_id: Mapped[int] = mapped_column(Integer, index=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    from_id: Mapped[int | None] = mapped_column(BigInteger)
+    message: Mapped[str | None] = mapped_column(String(255))
+    name_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    unsaved: Mapped[bool] = mapped_column(Boolean, default=False)   # hidden from profile
+    converted: Mapped[bool] = mapped_column(Boolean, default=False)
+    prepaid_upgrade: Mapped[bool] = mapped_column(Boolean, default=False)
+    date: Mapped[int] = mapped_column(Integer)
+    # NFT fields (set after upgrade)
+    unique_num: Mapped[int | None] = mapped_column(Integer)
+    slug: Mapped[str | None] = mapped_column(String(80), unique=True)
+    model_id: Mapped[int | None] = mapped_column(Integer)
+    pattern_id: Mapped[int | None] = mapped_column(Integer)
+    backdrop_id: Mapped[int | None] = mapped_column(Integer)
+    upgraded_at: Mapped[int | None] = mapped_column(Integer)
