@@ -1,0 +1,97 @@
+name: LarpGram iOS
+
+on:
+  push:
+    branches: [claude/gallant-hawking-o0j2mu]
+    paths: ["clients/ios/**", "clients/server_public.pem", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+    inputs:
+      host:
+        description: "Server host name or IP"
+        default: "larpgram.duckdns.org"
+        required: true
+      public_key:
+        description: "Server public key printed by install.sh (empty = clients/server_public.pem)"
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  FORK: https://github.com/loyldg/mytelegram-ios
+  FORK_REF: 37e09e162b0694126ca7fb518cf376d6848fb807   # branch layer232, matches the server
+  HOST: ${{ inputs.host || 'larpgram.duckdns.org' }}
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Server key
+        env:
+          KEY: ${{ inputs.public_key }}
+        run: |
+          if [ -n "$KEY" ]; then
+            body=$(printf '%s' "$KEY" | sed 's/-----[A-Z ]*-----//g' | tr -d ' \r\n')
+            { echo "-----BEGIN RSA PUBLIC KEY-----"; echo "$body" | fold -w 64; echo "-----END RSA PUBLIC KEY-----"; } > server_public.pem
+          else
+            cp clients/server_public.pem server_public.pem
+          fi
+          python3 clients/rsa_fingerprint.py server_public.pem
+
+      - name: Get the client source (stable path: it ends up in the binary)
+        run: |
+          sudo mkdir -p /Users/Shared/telegram-ios && sudo chown "$USER" /Users/Shared/telegram-ios
+          cd /Users/Shared/telegram-ios
+          git init -q . && git remote add origin "$FORK"
+          git fetch -q --depth 1 origin "$FORK_REF" && git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Patch to LarpGram
+        run: |
+          python3 -m pip install -q --break-system-packages pillow || python3 -m pip install -q pillow
+          python3 clients/ios/patch_ios.py /Users/Shared/telegram-ios --host "$HOST" --pubkey server_public.pem --icon larpgram-icon.jpg
+
+      - name: Xcode
+        run: |
+          want=$(python3 -c 'import json;print(json.load(open("/Users/Shared/telegram-ios/versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_$want.app" ]; then x="/Applications/Xcode_$want.app"; else x=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
+          echo "required Xcode $want, using $x"; sudo xcode-select -s "$x/Contents/Developer"; xcodebuild -version
+
+      - name: Bazel
+        run: |
+          v=$(python3 -c 'import json;print(json.load(open("/Users/Shared/telegram-ios/versions.json"))["bazel"].split(":")[0])')
+          curl -fsSL -o /usr/local/bin/bazel "https://github.com/bazelbuild/bazel/releases/download/$v/bazel-$v-darwin-arm64"
+          chmod +x /usr/local/bin/bazel && bazel --version
+
+      - name: Build IPA
+        working-directory: /Users/Shared/telegram-ios
+        run: |
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazel=/usr/local/bin/bazel --overrideXcodeVersion \
+            --bazelUserRoot=/private/var/tmp/_bazel_larpgram \
+            build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber=${{ github.run_number }}
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/out/LarpGram.ipa"
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LarpGram-ios
+          path: out/LarpGram.ipa
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ios-${{ github.run_number }}"
+          gh release create "$tag" out/LarpGram.ipa --target "${{ github.sha }}" \
+            --title "LarpGram iOS #${{ github.run_number }}" \
+            --notes "Server: $HOST. Unsigned IPA: install with Sideloadly / AltStore / ESign (they sign it with your Apple ID)."
