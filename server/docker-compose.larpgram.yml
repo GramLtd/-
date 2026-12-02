@@ -50,6 +50,10 @@ services:
       - ${LARPGRAM_DIR}/keys/server_private.pkcs8.key:/keys/server_private.pkcs8.key:ro
     logging: *logging
 
+  minio:
+    user: "0:0"   # data folder is created by docker as root
+    logging: *logging
+
   gateway-server:
     environment:   # listen on IPv4 only: many VPS have IPv6 disabled
       App__Servers__0__Ipv6: "False"
