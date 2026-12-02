@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     referral_bonus: int = 100
     roulette_cost: int = 10
 
+    # Optional self-hosted Bot API server (https://github.com/tdlib/telegram-bot-api)
+    telegram_api_url: str = ""
+
     server_name: str = "LarpGram"
     support_username: str = ""
 

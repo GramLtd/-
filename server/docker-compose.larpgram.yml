@@ -1,0 +1,90 @@
+# LarpGram override for the upstream MyTelegram compose file.
+# Used from <mytelegram>/docker/compose:
+#   docker compose -f docker-compose.yml -f $LARPGRAM_DIR/server/docker-compose.larpgram.yml up -d
+# - messenger command/query servers and sms-sender are built from the patched source
+#   (gifts/NFT/stars, sign-in through the auth bot);
+# - adds the auth bot and its database; nothing new is published to the internet.
+
+x-larpbot: &larpbot
+  LarpBot__BaseUrl: http://bot:8088
+  LarpBot__Secret: ${LARPGRAM_API_SECRET}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "3" }
+
+services:
+  messenger-command-server:
+    image: larpgram/messenger-command-server:local
+    build: &build
+      context: ../../source
+      dockerfile: ../build/docker/Dockerfile-mytelegram-messenger-command-server
+    environment:
+      <<: *larpbot
+      App__FixedVerifyCode: ""
+      App__CheckPhoneNumberFormat: "False"
+    logging: *logging
+
+  messenger-query-server:
+    image: larpgram/messenger-query-server:local
+    build:
+      <<: *build
+      dockerfile: ../build/docker/Dockerfile-mytelegram-messenger-query-server
+    environment:
+      <<: *larpbot
+      App__FixedVerifyCode: ""
+    logging: *logging
+
+  sms-sender:
+    image: larpgram/sms-sender:local
+    build:
+      <<: *build
+      dockerfile: ../build/docker/Dockerfile-mytelegram-sms-sender
+    environment: *larpbot
+    logging: *logging
+
+  auth-server:
+    environment:
+      App__PrivateKeyFilePath: /keys/server_private.pkcs8.key
+    volumes:
+      - ${LARPGRAM_DIR}/keys/server_private.pkcs8.key:/keys/server_private.pkcs8.key:ro
+    logging: *logging
+
+  gateway-server:
+    environment:   # listen on IPv4 only: many VPS have IPv6 disabled
+      App__Servers__0__Ipv6: "False"
+      App__Servers__1__Ipv6: "False"
+      App__Servers__2__Ipv6: "False"
+      App__Servers__3__Ipv6: "False"
+      App__Servers__4__Ipv6: "False"
+      App__Servers__5__Ipv6: "False"
+    logging: *logging
+  session-server:
+    logging: *logging
+  file-server:
+    logging: *logging
+
+  bot:
+    build: ${LARPGRAM_DIR}/bot
+    restart: always
+    networks: [tg-net]
+    env_file: ${LARPGRAM_DIR}/bot/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://larp:${LARPGRAM_BOTDB_PASSWORD}@botdb:5432/larpbot
+      API_SECRET: ${LARPGRAM_API_SECRET}
+    ports:
+      - "127.0.0.1:8088:8088"   # only for the gift seeder on this host
+    depends_on: [botdb]
+    logging: *logging
+
+  botdb:
+    image: postgres:16-alpine
+    restart: always
+    networks: [tg-net]
+    environment:
+      POSTGRES_USER: larp
+      POSTGRES_PASSWORD: ${LARPGRAM_BOTDB_PASSWORD}
+      POSTGRES_DB: larpbot
+    volumes:
+      - ./data/botdb:/var/lib/postgresql/data
+    logging: *logging

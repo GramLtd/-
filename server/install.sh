@@ -1,93 +1,198 @@
 #!/usr/bin/env bash
-# LarpGram installer for Ubuntu 22.04/24.04. Run as root from the repo:  sudo bash server/install.sh
-# Safe to re-run: keeps existing secrets and data.
+# LarpGram one-shot installer for Ubuntu 22.04 (run as root, safe to re-run).
+#
+#   git clone -b claude/gallant-hawking-o0j2mu https://github.com/gramltd/- /opt/larpgram
+#   bash /opt/larpgram/server/install.sh
+#
+# Asks (hidden input) for the auth bot token and the DuckDNS token, generates every other
+# secret locally. Nothing secret is ever written to the git checkout's tracked files.
 set -euo pipefail
 
-TEAMGRAM_REPO="https://github.com/teamgram/teamgram-server.git"
-TEAMGRAM_COMMIT="8adf26bc071159c12a62c22ad49625a73e922e79"
+LARPGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MT_TAG="v0.45.232.1030"
+MT_REPO="${MT_REPO:-https://github.com/loyldg/mytelegram}"
+MT_VERSION="0.45.232.1030"
+MT_DIR="$LARPGRAM_DIR/mytelegram"
+COMPOSE_DIR="$MT_DIR/docker/compose"
+SECRETS="$LARPGRAM_DIR/.secrets"
+DOMAIN_DEFAULT="larpgram.duckdns.org"
 
-DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$DIR"
-say() { echo -e "\n\033[1;36m==> $*\033[0m"; }
+say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+die()  { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
+rand() { openssl rand -hex "${1:-24}"; }
 
-[ "$(id -u)" = 0 ] || { echo "Запусти через sudo"; exit 1; }
+[ "$(id -u)" = 0 ] || die "Run as root: sudo bash $0"
+cd "$LARPGRAM_DIR"
 
-say "1/7 Swap (нужен для сборки на 4 ГБ RAM)"
+# ---------------------------------------------------------------- system
+if [ -z "${LARPGRAM_SKIP_SYSTEM:-}" ]; then
+say "System packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq git curl openssl ca-certificates python3-venv python3-pip cron >/dev/null
+
 if ! swapon --show | grep -q .; then
+  say "Creating 4G swap (building the server needs it on a 4GB VPS)"
   fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
-  grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
-  echo "swap 4G включён"
-else
-  echo "swap уже есть"
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-say "2/7 Docker"
 if ! command -v docker >/dev/null; then
-  apt-get update -y && apt-get install -y ca-certificates curl git python3
-  curl -fsSL https://get.docker.com | sh
+  say "Installing Docker"
+  curl -fsSL https://get.docker.com | sh >/dev/null
 fi
-apt-get install -y git python3 curl >/dev/null
-systemctl enable --now docker
+systemctl enable --now docker >/dev/null
+fi
 
-say "3/7 Секреты"
-if [ ! -f .env ]; then
-  read -rsp "Токен бота от @BotFather (ввод скрыт): " BOT_TOKEN; echo
-  read -rsp "Токен DuckDNS (duckdns.org, вверху страницы; ввод скрыт): " DUCKDNS_TOKEN; echo
-  read -rp  "Поддомен DuckDNS [larpgram]: " DUCKDNS_DOMAIN; DUCKDNS_DOMAIN=${DUCKDNS_DOMAIN:-larpgram}
-  read -rp  "Ключ toncenter.com (необязательно, Enter чтобы пропустить): " TONCENTER_API_KEY
-  gen() { openssl rand -hex 24; }
+# ---------------------------------------------------------------- secrets
+if [ ! -f "$SECRETS" ]; then
+  say "Settings"
+  read -rp "Domain [$DOMAIN_DEFAULT]: " DOMAIN; DOMAIN="${DOMAIN:-$DOMAIN_DEFAULT}"
+  read -rsp "Auth bot token from @BotFather (input hidden): " BOT_TOKEN; echo
+  [[ "$BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]{30,}$ ]] || die "That does not look like a bot token"
+  read -rsp "DuckDNS token (input hidden, empty to skip): " DUCKDNS_TOKEN; echo
   umask 077
-  cat > .env <<ENV
+  cat > "$SECRETS" <<EOF
+DOMAIN=$DOMAIN
+BOT_TOKEN=$BOT_TOKEN
+DUCKDNS_TOKEN=$DUCKDNS_TOKEN
+API_SECRET=$(rand 32)
+BOTDB_PASSWORD=$(rand 24)
+RABBIT_PASSWORD=$(rand 24)
+MINIO_ACCESS=larp$(rand 6)
+MINIO_SECRET=$(rand 24)
+ACCESS_HASH_KEY=$(rand 32)
+MESSAGE_KEY=$(openssl rand -base64 32)
+INDEX_KEY=$(openssl rand -base64 32)
+EOF
+  umask 022
+fi
+# shellcheck disable=SC1090
+source "$SECRETS"
+
+# ---------------------------------------------------------------- DuckDNS
+PUBLIC_IP="${PUBLIC_IP:-}"
+[ -n "$PUBLIC_IP" ] || PUBLIC_IP="$(curl -4fsS https://api.ipify.org || curl -4fsS https://ifconfig.me)"
+[ -n "$PUBLIC_IP" ] || die "Could not detect the public IP"
+if [ -n "${DUCKDNS_TOKEN:-}" ]; then
+  say "DuckDNS: $DOMAIN -> $PUBLIC_IP"
+  SUB="${DOMAIN%%.duckdns.org}"
+  install -m 700 /dev/null /usr/local/bin/larpgram-duckdns
+  cat > /usr/local/bin/larpgram-duckdns <<EOF
+#!/bin/sh
+curl -fsS "https://www.duckdns.org/update?domains=$SUB&token=$DUCKDNS_TOKEN&ip=" -o /dev/null
+EOF
+  /usr/local/bin/larpgram-duckdns || echo "DuckDNS update failed (check the token), continuing"
+  echo "*/5 * * * * root /usr/local/bin/larpgram-duckdns" > /etc/cron.d/larpgram-duckdns
+fi
+
+# ---------------------------------------------------------------- server key
+if [ ! -f keys/server_private.pkcs8.key ]; then
+  say "Generating the server RSA key (private, never leaves this VPS)"
+  mkdir -p keys && chmod 700 keys
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out keys/server_private.pkcs8.key 2>/dev/null
+  openssl rsa -in keys/server_private.pkcs8.key -RSAPublicKey_out -out keys/server_public.pem 2>/dev/null
+  chmod 644 keys/server_private.pkcs8.key   # read by the auth-server container user
+fi
+
+# ---------------------------------------------------------------- MyTelegram source + patch
+if [ ! -d "$MT_DIR/.git" ]; then
+  say "Downloading MyTelegram $MT_TAG"
+  git clone -q --depth 1 -b "$MT_TAG" "$MT_REPO" "$MT_DIR"
+fi
+if ! git -C "$MT_DIR" diff --quiet || [ -n "$(git -C "$MT_DIR" ls-files --others --exclude-standard source)" ]; then
+  say "Re-applying the LarpGram patch"
+  git -C "$MT_DIR" checkout -q -- . && git -C "$MT_DIR" clean -qfd source
+fi
+git -C "$MT_DIR" apply --whitespace=nowarn "$LARPGRAM_DIR/server/patches/larpgram-mytelegram.patch"
+
+# ---------------------------------------------------------------- configuration
+say "Writing configuration"
+ENVF="$COMPOSE_DIR/.env"
+git -C "$MT_DIR" show HEAD:docker/compose/.env > "$ENVF"
+setenv() { # setenv KEY VALUE  (replace, uncomment or append)
+  local k="$1" v="$2"
+  if grep -qE "^#? ?$k=" "$ENVF"; then
+    sed -i -E "s|^#? ?$k=.*|$k=${v//|/\\|}|" "$ENVF"
+  else
+    echo "$k=$v" >> "$ENVF"
+  fi
+}
+setenv MyTelegramVersion "$MT_VERSION"
+setenv RabbitMQ__Connections__Default__UserName larpgram
+setenv RabbitMQ__Connections__Default__Password "$RABBIT_PASSWORD"
+setenv RabbitMQ__ErlangCookie "$(rand 16)"
+setenv Minio__AccessKey "$MINIO_ACCESS"
+setenv Minio__SecretKey "$MINIO_SECRET"
+setenv App__AccessHashSecretKey "$ACCESS_HASH_KEY"
+setenv App__EncryptionConfig__MessageKeys__0__Key "$MESSAGE_KEY"
+setenv App__EncryptionConfig__IndexKeys__0__Key "$INDEX_KEY"
+setenv App__CreateTestUsers False
+setenv App__FixedVerifyCode ""
+setenv App__CheckPhoneNumberFormat False
+for i in 0 1 2 3; do setenv "App__DcOptions__${i}__IpAddress" "$PUBLIC_IP"; done
+setenv LARPGRAM_DIR "$LARPGRAM_DIR"
+setenv LARPGRAM_API_SECRET "$API_SECRET"
+setenv LARPGRAM_BOTDB_PASSWORD "$BOTDB_PASSWORD"
+chmod 600 "$ENVF"
+
+umask 077
+cat > "$LARPGRAM_DIR/bot/.env" <<EOF
 BOT_TOKEN=$BOT_TOKEN
 ADMIN_IDS=[5621979673]
-API_SECRET=$(gen)
-BOT_DB_PASSWORD=$(gen)
-MYSQL_ROOT_PASSWORD=$(gen)
-MYSQL_PASSWORD=$(gen)
-MINIO_ROOT_USER=larpminio
-MINIO_ROOT_PASSWORD=$(gen)
 TON_WALLET=UQDB2kkG2V_RGV8SClMrJu9bY8EiB-P386hY8w8as_dmFZZU
-TONCENTER_API_KEY=$TONCENTER_API_KEY
-DUCKDNS_TOKEN=$DUCKDNS_TOKEN
-DUCKDNS_DOMAIN=$DUCKDNS_DOMAIN
-ENV
-  echo ".env создан (права 600)"
-else
-  echo ".env уже есть, оставляю"
-fi
-set -a; . ./.env; set +a
+EOF
+umask 022
 
-say "4/7 DuckDNS ($DUCKDNS_DOMAIN.duckdns.org)"
-cat > /usr/local/bin/larpgram-duckdns <<SH
+# ---------------------------------------------------------------- start
+COMPOSE=(docker compose --project-directory "$COMPOSE_DIR" -p larpgram
+         -f "$COMPOSE_DIR/docker-compose.yml" -f "$LARPGRAM_DIR/server/docker-compose.larpgram.yml"
+         ${LARPGRAM_EXTRA_COMPOSE:+-f "$LARPGRAM_EXTRA_COMPOSE"})
+cat > "${LARPGRAM_BIN:-/usr/local/bin}/larpgram" <<EOF
 #!/bin/sh
-curl -fsS "https://www.duckdns.org/update?domains=$DUCKDNS_DOMAIN&token=$DUCKDNS_TOKEN&ip=" -o /var/log/larpgram-duckdns.log
-SH
-chmod 700 /usr/local/bin/larpgram-duckdns
-echo "*/5 * * * * root /usr/local/bin/larpgram-duckdns" > /etc/cron.d/larpgram-duckdns
-/usr/local/bin/larpgram-duckdns && echo " DuckDNS: $(cat /var/log/larpgram-duckdns.log)"
+# Shortcut: larpgram ps | larpgram logs -f bot | larpgram restart ...
+exec ${COMPOSE[*]} "\$@"
+EOF
+chmod 755 "${LARPGRAM_BIN:-/usr/local/bin}/larpgram"
 
-say "5/7 Исходники Teamgram + патч LarpGram"
-if [ ! -d teamgram-src/.git ]; then
-  git clone "$TEAMGRAM_REPO" teamgram-src
+say "Building the patched LarpGram server (10-20 minutes the first time)"
+if [ -z "${LARPGRAM_NO_BUILD:-}" ]; then
+  "${COMPOSE[@]}" pull -q --ignore-buildable 2>/dev/null || "${COMPOSE[@]}" pull -q --ignore-pull-failures || true
+  "${COMPOSE[@]}" build
 fi
-git -C teamgram-src fetch -q origin "$TEAMGRAM_COMMIT" || true
-git -C teamgram-src checkout -qf "$TEAMGRAM_COMMIT"
-git -C teamgram-src clean -qfd
-git -C teamgram-src apply "$DIR/patches/larpgram-teamgram.patch"
-python3 configure_teamgram.py teamgram-src/teamgramd/etc2
+say "Starting"
+"${COMPOSE[@]}" up -d --no-build
 
-say "6/7 Файрвол"
-if command -v ufw >/dev/null; then
-  ufw allow 22/tcp >/dev/null; ufw allow 10443/tcp >/dev/null; ufw allow 5222/tcp >/dev/null
-  ufw --force enable >/dev/null; echo "открыты 22, 10443, 5222"
-fi
+say "Waiting for the auth bot API"
+for _ in $(seq 1 90); do
+  curl -fsS http://127.0.0.1:8088/health >/dev/null 2>&1 && break; sleep 2
+done
+curl -fsS http://127.0.0.1:8088/health >/dev/null || die "Bot API did not start: larpgram logs bot"
 
-say "7/7 Сборка и запуск (первый раз 10–20 минут)"
-docker compose up -d --build
+# ---------------------------------------------------------------- gifts
+say "Generating and uploading LarpGram gifts"
+VENV="$LARPGRAM_DIR/.venv"
+[ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
+"$VENV/bin/pip" install -q --upgrade pip
+"$VENV/bin/pip" install -q "lottie==0.7.2" "telethon==1.46.0" "aiohttp>=3.9"
+"$VENV/bin/python" server/gifts/make_stickers.py "$LARPGRAM_DIR/.gifts-build"
+for attempt in 1 2 3 4 5 6; do
+  if "$VENV/bin/python" server/gifts/seed_gifts.py --server 127.0.0.1:20443 --bot http://127.0.0.1:8088 \
+       --secret "$API_SECRET" --pubkey keys/server_public.pem --stickers "$LARPGRAM_DIR/.gifts-build"; then
+    break
+  fi
+  echo "server not ready yet, retry $attempt/6 in 20s"; sleep 20
+done
 
-IP=$(curl -fsS https://api.ipify.org || hostname -I | awk '{print $1}')
-say "Готово!"
-echo "Сервер:   $IP:10443  ($DUCKDNS_DOMAIN.duckdns.org)"
-echo "Статус:   cd $DIR && docker compose ps"
-echo "Логи:     docker compose logs -f teamgram bot"
-echo "Пришли в чат IP-адрес $IP — он нужен для сборки приложений."
+# ---------------------------------------------------------------- done
+say "LarpGram is running"
+cat <<EOF
+  Server address : $PUBLIC_IP  (domain $DOMAIN), MTProto port 20443
+  Auth bot       : open your bot in Telegram and press /start
+  Manage         : larpgram ps | larpgram logs -f bot | larpgram restart
+  Server public key (goes into the Android/iOS client builds):
+
+$(cat keys/server_public.pem)
+
+  Keep $SECRETS and $LARPGRAM_DIR/keys private (backups only).
+EOF

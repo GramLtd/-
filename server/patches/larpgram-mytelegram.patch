@@ -1,0 +1,2262 @@
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
+new file mode 100644
+index 0000000..d8522c2
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
+@@ -0,0 +1,64 @@
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++
++namespace MyTelegram.Messenger.CommandServer.EventHandlers;
++
++/// <summary>LarpGram: posts gift / NFT service messages into the chat.</summary>
++public class LarpGiftMessageEventHandler(
++    IMessageAppService messageAppService,
++    ILarpBotClient bot,
++    ILarpGiftService gifts,
++    ILogger<LarpGiftMessageEventHandler> logger) : IEventHandler<LarpGiftMessageEvent>, ITransientDependency
++{
++    public async Task HandleEventAsync(LarpGiftMessageEvent e)
++    {
++        var r = await bot.GetAsync($"api/gifts/item/{e.GiftId}");
++        if (!r.Ok())
++        {
++            logger.LogWarning("LarpGram gift {GiftId} not found for {Kind} message", e.GiftId, e.Kind);
++            return;
++        }
++
++        var gift = r["gift"]!.AsObject();
++        var starGift = await gifts.ToGiftAsync(gift);
++        var text = gift["message"]?.GetValue<string>();
++        var message = string.IsNullOrEmpty(text) ? null : new TTextWithEntities { Text = text, Entities = [] };
++        IMessageAction action = e.Kind switch
++        {
++            "gift" => new TMessageActionStarGift
++            {
++                Gift = starGift,
++                Message = message,
++                NameHidden = gift["name_hidden"]!.GetValue<bool>(),
++                ConvertStars = gift["type"]!["convert_stars"]!.GetValue<long>(),
++                CanUpgrade = gift["type"]!["upgrade_stars"]!.GetValue<long>() > 0,
++                UpgradeStars = gift["prepaid_upgrade"]!.GetValue<bool>() ? gift["type"]!["upgrade_stars"]!.GetValue<long>() : null,
++                SavedId = e.GiftId,
++            },
++            _ => new TMessageActionStarGiftUnique
++            {
++                Gift = starGift,
++                Upgrade = e.Kind == "upgrade",
++                Transferred = e.Kind == "transfer",
++                FromId = new TPeerUser { UserId = e.FromUserId },
++                SavedId = e.GiftId,
++            }
++        };
++
++        var input = new SendMessageInput(
++            RequestInfo.Empty with
++            {
++                UserId = e.FromUserId,
++                Layer = MyTelegramConsts.Layer,
++                Date = DateTime.UtcNow.ToTimestamp(),
++                RequestId = Guid.NewGuid()
++            },
++            e.FromUserId,
++            new Peer(PeerType.User, e.ToUserId),
++            string.Empty,
++            Random.Shared.NextInt64(),
++            sendMessageType: SendMessageType.MessageService,
++            messageAction: action);
++        await messageAppService.SendMessageAsync([input]);
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
+index d2eb050..e30da59 100644
+--- a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
++++ b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
+@@ -1,57 +1,58 @@
+-﻿using EventFlow.Core.Caching;
+-using EventFlow.MongoDB.Extensions;
+-using MyTelegram.EventBus.Extensions;
+-using MyTelegram.EventFlow.MongoDB.Extensions;
+-using MyTelegram.Messenger.CommandServer.EventHandlers;
+-using MyTelegram.Messenger.NativeAot;
+-using MyTelegram.QueryHandlers.MongoDB;
+-using MyTelegram.ReadModel.MongoDB;
+-using MyTelegram.Services.Extensions;
+-
+-namespace MyTelegram.Messenger.CommandServer.Extensions;
+-public static class MyTelegramMessengerCommandServerExtensions
+-{
+-    public static void AddEventHandlers(this IServiceCollection services)
+-    {
+-        services.AddSubscription<MessengerCommandDataReceivedEvent, MessengerEventHandler>();
+-        services.AddSubscription<NewDeviceCreatedEvent, MessengerEventHandler>();
+-        services.AddSubscription<BindUserIdToAuthKeyIntegrationEvent, MessengerEventHandler>();
+-        services.AddSubscription<AuthKeyUnRegisteredIntegrationEvent, MessengerEventHandler>();
+-
+-        services.AddSubscription<NewPtsMessageHasSentEvent, PtsEventHandler>();
+-        services.AddSubscription<RpcMessageHasSentEvent, PtsEventHandler>();
+-        services.AddSubscription<AcksDataReceivedEvent, PtsEventHandler>();
+-
+-    }
+-
+-    public static void AddMyTelegramMessengerCommandServer(this IServiceCollection services,
+-        Action<IEventFlowOptions>? configure = null)
+-    {
+-        services.RegisterServices();
+-        services.AddMyTelegramMessengerServices();
+-
+-        services.AddEventFlow(options =>
+-        {
+-            options.AddDefaults(typeof(MyTelegramMessengerServerExtensions).Assembly);
+-            options.AddDefaults(typeof(MyTelegram.Domain.Specs).Assembly);
+-            options.Configure(c => { c.IsAsynchronousSubscribersEnabled = true; });
+-
+-            options.UseMongoDbEventStore();
+-            options.UseMongoDbSnapshotStore();
+-
+-            options.AddMyTelegramMongoDbReadModel();
+-            options.AddMongoDbQueryHandlers();
+-
+-            options.AddSystemTextJson(jsonSerializerOptions =>
+-            {
+-                jsonSerializerOptions.AddSingleValueObjects(
+-                    new EventFlow.SystemTextJsonSingleValueObjectConverter<CacheKey>());
+-                jsonSerializerOptions.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
+-            });
+-            configure?.Invoke(options);
+-        });
+-		services.AddEventStoreMongoDbContext();
+-        services.AddReadModelMongoDbContext();
+-        services.AddEventHandlers();
+-    }
+-}
++﻿using EventFlow.Core.Caching;
++using EventFlow.MongoDB.Extensions;
++using MyTelegram.EventBus.Extensions;
++using MyTelegram.EventFlow.MongoDB.Extensions;
++using MyTelegram.Messenger.CommandServer.EventHandlers;
++using MyTelegram.Messenger.NativeAot;
++using MyTelegram.QueryHandlers.MongoDB;
++using MyTelegram.ReadModel.MongoDB;
++using MyTelegram.Services.Extensions;
++
++namespace MyTelegram.Messenger.CommandServer.Extensions;
++public static class MyTelegramMessengerCommandServerExtensions
++{
++    public static void AddEventHandlers(this IServiceCollection services)
++    {
++        services.AddSubscription<MessengerCommandDataReceivedEvent, MessengerEventHandler>();
++        services.AddSubscription<NewDeviceCreatedEvent, MessengerEventHandler>();
++        services.AddSubscription<BindUserIdToAuthKeyIntegrationEvent, MessengerEventHandler>();
++        services.AddSubscription<AuthKeyUnRegisteredIntegrationEvent, MessengerEventHandler>();
++
++        services.AddSubscription<NewPtsMessageHasSentEvent, PtsEventHandler>();
++        services.AddSubscription<RpcMessageHasSentEvent, PtsEventHandler>();
++        services.AddSubscription<AcksDataReceivedEvent, PtsEventHandler>();
++        services.AddSubscription<MyTelegram.Messenger.Services.LarpGram.LarpGiftMessageEvent, LarpGiftMessageEventHandler>();
++
++    }
++
++    public static void AddMyTelegramMessengerCommandServer(this IServiceCollection services,
++        Action<IEventFlowOptions>? configure = null)
++    {
++        services.RegisterServices();
++        services.AddMyTelegramMessengerServices();
++
++        services.AddEventFlow(options =>
++        {
++            options.AddDefaults(typeof(MyTelegramMessengerServerExtensions).Assembly);
++            options.AddDefaults(typeof(MyTelegram.Domain.Specs).Assembly);
++            options.Configure(c => { c.IsAsynchronousSubscribersEnabled = true; });
++
++            options.UseMongoDbEventStore();
++            options.UseMongoDbSnapshotStore();
++
++            options.AddMyTelegramMongoDbReadModel();
++            options.AddMongoDbQueryHandlers();
++
++            options.AddSystemTextJson(jsonSerializerOptions =>
++            {
++                jsonSerializerOptions.AddSingleValueObjects(
++                    new EventFlow.SystemTextJsonSingleValueObjectConverter<CacheKey>());
++                jsonSerializerOptions.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
++            });
++            configure?.Invoke(options);
++        });
++		services.AddEventStoreMongoDbContext();
++        services.AddReadModelMongoDbContext();
++        services.AddEventHandlers();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
+index a28e271..0bb85a1 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
+@@ -1,134 +1,160 @@
+-using System.Security.Cryptography;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+-/// <summary>
+-/// Send the verification code for login
+-/// Possible errors
+-/// Code Type Description
+-/// 400 API_ID_INVALID API ID invalid.
+-/// 400 API_ID_PUBLISHED_FLOOD This API id was published somewhere, you can't use it now.
+-/// 500 AUTH_RESTART Restart the authorization process.
+-/// 500 AUTH_RESTART_%d Internal error (debug info %d), please repeat the method call.
+-/// 400 PHONE_NUMBER_APP_SIGNUP_FORBIDDEN You can't sign up using this app.
+-/// 400 PHONE_NUMBER_BANNED The provided phone number is banned from telegram.
+-/// 400 PHONE_NUMBER_FLOOD You asked for the code too many times.
+-/// 406 PHONE_NUMBER_INVALID The phone number is invalid.
+-/// 406 PHONE_PASSWORD_FLOOD You have tried logging in too many times.
+-/// 400 PHONE_PASSWORD_PROTECTED This phone is password protected.
+-/// 400 SMS_CODE_CREATE_FAILED An error occurred while creating the SMS code.
+-/// 406 UPDATE_APP_TO_LOGIN Please update your client to login.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/auth.sendCode"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✔]
+-/// </remarks>
+-internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHelper, IOptionsMonitor<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, ICacheManager<FutureAuthTokenCacheItem> cacheManager, ICountryHelper countryHelper, ILayeredService<IAuthorizationConverter> authorizationLayeredService, IUserConverterService userConverterService, IVerificationCodeGenerator verificationCodeGenerator, IEventBus eventBus) : RpcResultObjectHandler<Schema.Auth.RequestSendCode, Schema.Auth.ISentCode>
+-{
+-    private readonly int _maxFutureAuthTokens = 20;
+-    protected override async Task<ISentCode> HandleCoreAsync(IRequestInput input, RequestSendCode obj)
+-    {
+-        // Android:12222222222 Tdesktop:+1 222 222 2222
+-        var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
+-        CheckPhoneNumber(phoneNumber);
+-        var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
+-        if (userReadModel != null)
+-        {
+-            if (peerHelper.IsBotUser(userReadModel.UserId) || userReadModel.UserId == MyTelegramConsts.NotificationServiceUserId)
+-            {
+-                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+-            }
+-
+-            (var sentCode, bool loginSuccess) = await SignInWithFutureAuthTokenAsync(input, obj, userReadModel);
+-            if (loginSuccess)
+-            {
+-                return sentCode!;
+-            }
+-        }
+-
+-        //var code = verificationCodeGenerator.Generate();
+-        var phoneCodeHash = Guid.NewGuid().ToString("N");
+-        var timeout = options.CurrentValue.VerificationCodeExpirationSeconds;
+-        return await SendSmsCodeAsync(userReadModel, input, obj.PhoneNumber, phoneCodeHash, timeout);
+-    }
+-
+-    private void CheckPhoneNumber(string phoneNumber)
+-    {
+-        if (!long.TryParse(phoneNumber, out _))
+-        {
+-            RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+-        }
+-
+-        if (options.CurrentValue.CheckPhoneNumberFormat)
+-        {
+-            if (phoneNumber.Length < 5)
+-            {
+-                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+-            }
+-
+-            var phoneNumberWithoutCountryCode = phoneNumber;
+-            CountryCodeItem? countryCodeItem = null;
+-            var maxCountryCodeLength = 4;
+-            for (int i = 1; i <= maxCountryCodeLength; i++)
+-            {
+-                if (countryHelper.TryGetCountryCodeItem(phoneNumber[..i], out countryCodeItem))
+-                {
+-                    phoneNumberWithoutCountryCode = phoneNumber[i..];
+-                    break;
+-                }
+-            }
+-
+-            var phoneNumberLength = phoneNumberWithoutCountryCode.Length;
+-            if (countryCodeItem!.PhoneNumberLengths?.Count > 0)
+-            {
+-                var isValidPhoneNumber = countryCodeItem.PhoneNumberLengths.Any(p => p == phoneNumberLength);
+-                if (!isValidPhoneNumber)
+-                {
+-                    RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+-                }
+-            }
+-        }
+-    }
+-
+-    private async Task<ISentCode> SendSmsCodeAsync(IUserReadModel? userReadModel, IRequestInput input, string phoneNumber, string phoneCodeHash, int timeout)
+-    {
+-        var code = verificationCodeGenerator.Generate();
+-        var appCodeId = AppCodeId.Create(phoneNumber.ToPhoneNumber(), phoneCodeHash);
+-        var sendAppCodeCommand = new CreateAppCodeCommand(appCodeId, input.ToRequestInfo() with { UserId = userReadModel?.UserId ?? 0 }, userReadModel?.UserId ?? 0, phoneNumber.ToPhoneNumber(), code, phoneCodeHash, DateTime.UtcNow.ToTimestamp());
+-        await commandBus.PublishAsync(sendAppCodeCommand);
+-        return new TSentCode
+-        {
+-            Type = new TSentCodeTypeSms
+-            {
+-                Length = code.Length
+-            },
+-            PhoneCodeHash = phoneCodeHash,
+-            Timeout = timeout
+-        };
+-    }
+-
+-    private async Task<(ISentCode? sentCode, bool loginSuccess)> SignInWithFutureAuthTokenAsync(IRequestInput input, RequestSendCode obj, IUserReadModel userReadModel)
+-    {
+-        if (obj.Settings.LogoutTokens?.Count > 0)
+-        {
+-            if (obj.Settings.LogoutTokens?.Count > 0)
+-            {
+-                var cacheKeys = obj.Settings.LogoutTokens.Take(_maxFutureAuthTokens).Select(p => FutureAuthTokenCacheItem.GetCacheKey(BitConverter.ToString(SHA1.HashData(p.Span)).Replace("-", string.Empty))).ToList();
+-                var cachedFutureTokens = await cacheManager.GetManyAsync(cacheKeys);
+-                if (cachedFutureTokens.Any(p => p.Value.UserId == userReadModel.UserId))
+-                {
+-                    if (userReadModel.HasPassword)
+-                    {
+-                        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
+-                        return (null, true);
+-                    }
+-
+-                    var user = await userConverterService.ToUserAsync(input, userReadModel);
+-                    await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, user.Id, PasswordState.None));
+-                    return (new TSentCodeSuccess { Authorization = authorizationLayeredService.GetConverter(input.Layer).CreateAuthorization(user) }, true);
+-                }
+-            }
+-        }
+-
+-        return (null, false);
+-    }
++using System.Security.Cryptography;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
++/// <summary>
++/// Send the verification code for login
++/// Possible errors
++/// Code Type Description
++/// 400 API_ID_INVALID API ID invalid.
++/// 400 API_ID_PUBLISHED_FLOOD This API id was published somewhere, you can't use it now.
++/// 500 AUTH_RESTART Restart the authorization process.
++/// 500 AUTH_RESTART_%d Internal error (debug info %d), please repeat the method call.
++/// 400 PHONE_NUMBER_APP_SIGNUP_FORBIDDEN You can't sign up using this app.
++/// 400 PHONE_NUMBER_BANNED The provided phone number is banned from telegram.
++/// 400 PHONE_NUMBER_FLOOD You asked for the code too many times.
++/// 406 PHONE_NUMBER_INVALID The phone number is invalid.
++/// 406 PHONE_PASSWORD_FLOOD You have tried logging in too many times.
++/// 400 PHONE_PASSWORD_PROTECTED This phone is password protected.
++/// 400 SMS_CODE_CREATE_FAILED An error occurred while creating the SMS code.
++/// 406 UPDATE_APP_TO_LOGIN Please update your client to login.
++/// <para><c>See <a href="https://corefork.telegram.org/method/auth.sendCode"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✔]
++/// </remarks>
++internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHelper, IOptionsMonitor<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, ICacheManager<FutureAuthTokenCacheItem> cacheManager, ICountryHelper countryHelper, ILayeredService<IAuthorizationConverter> authorizationLayeredService, IUserConverterService userConverterService, IVerificationCodeGenerator verificationCodeGenerator, IEventBus eventBus, MyTelegram.Messenger.Services.LarpGram.ILarpBotClient larpBot) : RpcResultObjectHandler<Schema.Auth.RequestSendCode, Schema.Auth.ISentCode>
++{
++    private readonly int _maxFutureAuthTokens = 20;
++    protected override async Task<ISentCode> HandleCoreAsync(IRequestInput input, RequestSendCode obj)
++    {
++        // Android:12222222222 Tdesktop:+1 222 222 2222
++        var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
++        CheckPhoneNumber(phoneNumber);
++        await CheckLarpGramPhoneAsync(phoneNumber);
++        var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
++        if (userReadModel != null)
++        {
++            if (peerHelper.IsBotUser(userReadModel.UserId) || userReadModel.UserId == MyTelegramConsts.NotificationServiceUserId)
++            {
++                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
++            }
++
++            (var sentCode, bool loginSuccess) = await SignInWithFutureAuthTokenAsync(input, obj, userReadModel);
++            if (loginSuccess)
++            {
++                return sentCode!;
++            }
++        }
++
++        //var code = verificationCodeGenerator.Generate();
++        var phoneCodeHash = Guid.NewGuid().ToString("N");
++        var timeout = options.CurrentValue.VerificationCodeExpirationSeconds;
++        return await SendSmsCodeAsync(userReadModel, input, obj.PhoneNumber, phoneCodeHash, timeout);
++    }
++
++    // LarpGram: only numbers issued by the auth bot may sign in.
++    private async Task CheckLarpGramPhoneAsync(string phoneNumber)
++    {
++        if (!larpBot.Enabled)
++        {
++            return;
++        }
++
++        var r = await larpBot.GetAsync($"api/phone/{phoneNumber}");
++        if (!MyTelegram.Messenger.Services.LarpGram.LarpJson.Ok(r))
++        {
++            RpcErrors.RpcErrors500.AuthRestart.ThrowRpcError();
++        }
++
++        if (r["exists"]?.GetValue<bool>() != true)
++        {
++            RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
++        }
++
++        if (r["allowed"]?.GetValue<bool>() != true)
++        {
++            RpcErrors.RpcErrors400.PhoneNumberBanned.ThrowRpcError();
++        }
++    }
++
++    private void CheckPhoneNumber(string phoneNumber)
++    {
++        if (!long.TryParse(phoneNumber, out _))
++        {
++            RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
++        }
++
++        if (options.CurrentValue.CheckPhoneNumberFormat)
++        {
++            if (phoneNumber.Length < 5)
++            {
++                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
++            }
++
++            var phoneNumberWithoutCountryCode = phoneNumber;
++            CountryCodeItem? countryCodeItem = null;
++            var maxCountryCodeLength = 4;
++            for (int i = 1; i <= maxCountryCodeLength; i++)
++            {
++                if (countryHelper.TryGetCountryCodeItem(phoneNumber[..i], out countryCodeItem))
++                {
++                    phoneNumberWithoutCountryCode = phoneNumber[i..];
++                    break;
++                }
++            }
++
++            var phoneNumberLength = phoneNumberWithoutCountryCode.Length;
++            if (countryCodeItem!.PhoneNumberLengths?.Count > 0)
++            {
++                var isValidPhoneNumber = countryCodeItem.PhoneNumberLengths.Any(p => p == phoneNumberLength);
++                if (!isValidPhoneNumber)
++                {
++                    RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
++                }
++            }
++        }
++    }
++
++    private async Task<ISentCode> SendSmsCodeAsync(IUserReadModel? userReadModel, IRequestInput input, string phoneNumber, string phoneCodeHash, int timeout)
++    {
++        var code = verificationCodeGenerator.Generate();
++        var appCodeId = AppCodeId.Create(phoneNumber.ToPhoneNumber(), phoneCodeHash);
++        var sendAppCodeCommand = new CreateAppCodeCommand(appCodeId, input.ToRequestInfo() with { UserId = userReadModel?.UserId ?? 0 }, userReadModel?.UserId ?? 0, phoneNumber.ToPhoneNumber(), code, phoneCodeHash, DateTime.UtcNow.ToTimestamp());
++        await commandBus.PublishAsync(sendAppCodeCommand);
++        return new TSentCode
++        {
++            Type = new TSentCodeTypeSms
++            {
++                Length = code.Length
++            },
++            PhoneCodeHash = phoneCodeHash,
++            Timeout = timeout
++        };
++    }
++
++    private async Task<(ISentCode? sentCode, bool loginSuccess)> SignInWithFutureAuthTokenAsync(IRequestInput input, RequestSendCode obj, IUserReadModel userReadModel)
++    {
++        if (obj.Settings.LogoutTokens?.Count > 0)
++        {
++            if (obj.Settings.LogoutTokens?.Count > 0)
++            {
++                var cacheKeys = obj.Settings.LogoutTokens.Take(_maxFutureAuthTokens).Select(p => FutureAuthTokenCacheItem.GetCacheKey(BitConverter.ToString(SHA1.HashData(p.Span)).Replace("-", string.Empty))).ToList();
++                var cachedFutureTokens = await cacheManager.GetManyAsync(cacheKeys);
++                if (cachedFutureTokens.Any(p => p.Value.UserId == userReadModel.UserId))
++                {
++                    if (userReadModel.HasPassword)
++                    {
++                        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
++                        return (null, true);
++                    }
++
++                    var user = await userConverterService.ToUserAsync(input, userReadModel);
++                    await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, user.Id, PasswordState.None));
++                    return (new TSentCodeSuccess { Authorization = authorizationLayeredService.GetConverter(input.Layer).CreateAuthorization(user) }, true);
++                }
++            }
++        }
++
++        return (null, false);
++    }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs
+index 8d714cd..7bc043c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs
+@@ -1,22 +1,33 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Convert a <a href="https://corefork.telegram.org/api/gifts">received gift »</a> into Telegram Stars: this will permanently destroy the gift, converting it into <a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>convert_stars</code> <a href="https://corefork.telegram.org/api/stars">Telegram Stars</a>, added to the user's balance.Note that <a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>convert_stars</code> will be less than the buying price (<a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>stars</code>) of the gift if it was originally bought using Telegram Stars bought a long time ago.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
+-/// 400 USER_ID_INVALID The provided user ID is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.convertStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class ConvertStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
+-{
+-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestConvertStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Convert a <a href="https://corefork.telegram.org/api/gifts">received gift »</a> into Telegram Stars: this will permanently destroy the gift, converting it into <a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>convert_stars</code> <a href="https://corefork.telegram.org/api/stars">Telegram Stars</a>, added to the user's balance.Note that <a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>convert_stars</code> will be less than the buying price (<a href="https://corefork.telegram.org/constructor/starGift">starGift</a>.<code>stars</code>) of the gift if it was originally bought using Telegram Stars bought a long time ago.
++/// Possible errors
++/// Code Type Description
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
++/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
++/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
++/// 400 USER_ID_INVALID The provided user ID is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.convertStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class ConvertStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
++{
++    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestConvertStarGift obj)
++    {
++        var giftId = await gifts.ResolveGiftIdAsync(input.UserId, obj.Stargift);
++        var r = await bot.PostAsync("api/gifts/convert", new { owner_id = input.UserId, owner_phone = await gifts.GetPhoneAsync(input.UserId), gift_id = giftId });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        return new TBoolTrue();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
+index 0041108..13c2f66 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
+@@ -1,51 +1,100 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Get a payment form
+-/// Possible errors
+-/// Code Type Description
+-/// 406 API_GIFT_RESTRICTED_UPDATE_APP Please update the app to access the gift API.
+-/// 400 BOOST_PEER_INVALID The specified <code>boost_peer</code> is invalid.
+-/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
+-/// 400 BOT_INVOICE_INVALID The specified invoice is invalid.
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 GIFT_MONTHS_INVALID The value passed in invoice.inputInvoicePremiumGiftStars.months is invalid.
+-/// 400 GIFT_STARS_INVALID The specified amount of stars is invalid.
+-/// 400 INVOICE_INVALID The specified invoice is invalid.
+-/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
+-/// 400 MESSAGE_TOO_LONG The provided message is too long.
+-/// 400 MONTH_INVALID The number of months specified in inputInvoicePremiumGiftStars.months is invalid.
+-/// 400 MSG_ID_INVALID Invalid message ID provided.
+-/// 400 NO_PAYMENT_NEEDED The upgrade/transfer of the specified gift was already paid for or is free.
+-/// 400 PEER_ID_INVALID The provided peer id is invalid.
+-/// 400 PREMIUM_PURPOSE_INVALID  
+-/// 400 SLUG_INVALID The specified invoice slug is invalid.
+-/// 400 STARGIFT_ALREADY_CONVERTED The specified star gift was already converted to Stars.
+-/// 400 STARGIFT_ALREADY_REFUNDED The specified star gift was already refunded.
+-/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
+-/// 406 STARGIFT_EXPORT_IN_PROGRESS A gift export is in progress, a detailed and localized description for the error will be emitted via an <a href="https://corefork.telegram.org/api/errors#406-not-acceptable">updateServiceNotification as specified here »</a>.
+-/// 400 STARGIFT_INVALID The passed gift is invalid.
+-/// 400 STARGIFT_MESSAGE_INVALID  
+-/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
+-/// 400 STARGIFT_NOT_OWNER  
+-/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
+-/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
+-/// 400 STARGIFT_RESELL_CURRENCY_NOT_ALLOWED You can't buy the gift using the specified currency (i.e. trying to pay in Stars for TON gifts).
+-/// 400 STARGIFT_RESELL_TOO_EARLY_%d  
+-/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
+-/// 400 STARGIFT_TRANSFER_TOO_EARLY_%d You cannot transfer this gift yet, wait %d seconds.
+-/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
+-/// 406 STARS_FORM_AMOUNT_MISMATCH The form amount has changed, please fetch the new form using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and restart the process.
+-/// 400 TO_ID_INVALID The specified <code>to_id</code> of the passed inputInvoiceStarGiftResale or inputInvoiceStarGiftTransfer is invalid.
+-/// 400 UNTIL_DATE_INVALID Invalid until date provided.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getPaymentForm"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✔] [Anonymous ✔]
+-/// </remarks>
+-internal sealed class GetPaymentFormHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetPaymentForm, MyTelegram.Schema.Payments.IPaymentForm>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IPaymentForm> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetPaymentForm obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Get a payment form
++/// Possible errors
++/// Code Type Description
++/// 406 API_GIFT_RESTRICTED_UPDATE_APP Please update the app to access the gift API.
++/// 400 BOOST_PEER_INVALID The specified <code>boost_peer</code> is invalid.
++/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
++/// 400 BOT_INVOICE_INVALID The specified invoice is invalid.
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 GIFT_MONTHS_INVALID The value passed in invoice.inputInvoicePremiumGiftStars.months is invalid.
++/// 400 GIFT_STARS_INVALID The specified amount of stars is invalid.
++/// 400 INVOICE_INVALID The specified invoice is invalid.
++/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
++/// 400 MESSAGE_TOO_LONG The provided message is too long.
++/// 400 MONTH_INVALID The number of months specified in inputInvoicePremiumGiftStars.months is invalid.
++/// 400 MSG_ID_INVALID Invalid message ID provided.
++/// 400 NO_PAYMENT_NEEDED The upgrade/transfer of the specified gift was already paid for or is free.
++/// 400 PEER_ID_INVALID The provided peer id is invalid.
++/// 400 PREMIUM_PURPOSE_INVALID  
++/// 400 SLUG_INVALID The specified invoice slug is invalid.
++/// 400 STARGIFT_ALREADY_CONVERTED The specified star gift was already converted to Stars.
++/// 400 STARGIFT_ALREADY_REFUNDED The specified star gift was already refunded.
++/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
++/// 406 STARGIFT_EXPORT_IN_PROGRESS A gift export is in progress, a detailed and localized description for the error will be emitted via an <a href="https://corefork.telegram.org/api/errors#406-not-acceptable">updateServiceNotification as specified here »</a>.
++/// 400 STARGIFT_INVALID The passed gift is invalid.
++/// 400 STARGIFT_MESSAGE_INVALID  
++/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
++/// 400 STARGIFT_NOT_OWNER  
++/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
++/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
++/// 400 STARGIFT_RESELL_CURRENCY_NOT_ALLOWED You can't buy the gift using the specified currency (i.e. trying to pay in Stars for TON gifts).
++/// 400 STARGIFT_RESELL_TOO_EARLY_%d  
++/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
++/// 400 STARGIFT_TRANSFER_TOO_EARLY_%d You cannot transfer this gift yet, wait %d seconds.
++/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
++/// 406 STARS_FORM_AMOUNT_MISMATCH The form amount has changed, please fetch the new form using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and restart the process.
++/// 400 TO_ID_INVALID The specified <code>to_id</code> of the passed inputInvoiceStarGiftResale or inputInvoiceStarGiftTransfer is invalid.
++/// 400 UNTIL_DATE_INVALID Invalid until date provided.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getPaymentForm"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✔] [Anonymous ✔]
++/// </remarks>
++internal sealed class GetPaymentFormHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetPaymentForm, MyTelegram.Schema.Payments.IPaymentForm>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IPaymentForm> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetPaymentForm obj)
++    {
++        if (!bot.Enabled)
++        {
++            throw new NotImplementedException();
++        }
++
++        // LarpGram: only internal star payments for gifts are supported.
++        long amount;
++        string label;
++        switch (obj.Invoice)
++        {
++            case TInputInvoiceStarGift g:
++            {
++                var r = await bot.GetAsync("api/gifts/catalog");
++                var type = r["gifts"]?.AsArray().FirstOrDefault(t => t!["id"]!.GetValue<long>() == g.GiftId);
++                if (type == null)
++                {
++                    RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
++                }
++
++                amount = type!["stars"]!.GetValue<long>() + (g.IncludeUpgrade ? type["upgrade_stars"]!.GetValue<long>() : 0);
++                label = type["title"]!.GetValue<string>();
++                break;
++            }
++            case TInputInvoiceStarGiftUpgrade u:
++            {
++                var giftId = await gifts.ResolveGiftIdAsync(input.UserId, u.Stargift);
++                var r = await bot.GetAsync($"api/gifts/item/{giftId}");
++                if (!r.Ok())
++                {
++                    gifts.Throw(r);
++                }
++
++                amount = r["gift"]!["type"]!["upgrade_stars"]!.GetValue<long>();
++                label = "Upgrade";
++                break;
++            }
++            default:
++                RpcErrors.RpcErrors400.InvoiceInvalid.ThrowRpcError();
++                return null!;
++        }
++
++        return new TPaymentFormStarGift
++        {
++            FormId = Random.Shared.NextInt64(1, long.MaxValue),
++            Invoice = new TInvoice { Currency = "XTR", Prices = [new TLabeledPrice { Label = label, Amount = amount }] }
++        };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
+index 6a57e71..183cfcb 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
+@@ -1,20 +1,45 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Fetch info about specific <a href="https://corefork.telegram.org/api/gifts">gifts</a> owned by a peer we control.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned to the profile).
+-/// Possible errors
+-/// Code Type Description
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
+-/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getSavedStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetSavedStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedStarGift, MyTelegram.Schema.Payments.ISavedStarGifts>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Fetch info about specific <a href="https://corefork.telegram.org/api/gifts">gifts</a> owned by a peer we control.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned to the profile).
++/// Possible errors
++/// Code Type Description
++/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
++/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
++/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getSavedStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetSavedStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts, IUserConverterService userConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedStarGift, MyTelegram.Schema.Payments.ISavedStarGifts>
++{
++    protected override async Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedStarGift obj)
++    {
++        var list = new TVector<ISavedStarGift>();
++        var userIds = new HashSet<long>();
++        foreach (var item in obj.Stargift)
++        {
++            var giftId = await gifts.ResolveGiftIdAsync(input.UserId, item);
++            var r = await bot.GetAsync($"api/gifts/item/{giftId}");
++            if (!r.Ok())
++            {
++                continue;
++            }
++
++            var saved = await gifts.ToSavedStarGiftAsync(r["gift"]!.AsObject(), input.UserId);
++            if (saved is TSavedStarGift { FromId: TPeerUser from })
++            {
++                userIds.Add(from.UserId);
++            }
++
++            list.Add(saved);
++        }
++
++        var users = await userConverterService.GetUserListAsync(input, userIds.ToList());
++        return new TSavedStarGifts { Count = list.Count, Gifts = list, Chats = [], Users = new TVector<IUser>(users) };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
+index d35be25..731863e 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
+@@ -1,23 +1,64 @@
+-using MyTelegram.Schema.Payments;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Fetch the full list of <a href="https://corefork.telegram.org/api/gifts">gifts</a> owned by a peer.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned) to the profile, depending on the passed flags.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 COLLECTION_ID_INVALID  
+-/// 400 MSG_ID_INVALID Invalid message ID provided.
+-/// 400 PEER_ID_INVALID The provided peer id is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getSavedStarGifts"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetSavedStarGiftsHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedStarGifts, MyTelegram.Schema.Payments.ISavedStarGifts>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedStarGifts obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.Payments.ISavedStarGifts>(new TSavedStarGifts { Chats = [], Gifts = [], Users = [] });
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Fetch the full list of <a href="https://corefork.telegram.org/api/gifts">gifts</a> owned by a peer.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned) to the profile, depending on the passed flags.
++/// Possible errors
++/// Code Type Description
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 COLLECTION_ID_INVALID  
++/// 400 MSG_ID_INVALID Invalid message ID provided.
++/// 400 PEER_ID_INVALID The provided peer id is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getSavedStarGifts"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetSavedStarGiftsHandler(ILarpBotClient bot, ILarpGiftService gifts, IPeerHelper peerHelper, IUserConverterService userConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedStarGifts, MyTelegram.Schema.Payments.ISavedStarGifts>
++{
++    protected override async Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedStarGifts obj)
++    {
++        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
++        if (!bot.Enabled || peer.PeerType != PeerType.User)
++        {
++            return new TSavedStarGifts { Chats = [], Gifts = [], Users = [] };
++        }
++
++        int.TryParse(obj.Offset, out var offset);
++        var limit = obj.Limit is > 0 and <= 100 ? obj.Limit : 50;
++        var r = await bot.GetAsync($"api/gifts/user/{peer.PeerId}?viewer={input.UserId}&offset={offset}&limit={limit}");
++        var list = new TVector<ISavedStarGift>();
++        var userIds = new HashSet<long> { peer.PeerId };
++        foreach (var g in r["gifts"]?.AsArray() ?? [])
++        {
++            var gift = g!.AsObject();
++            var unique = gift["unique"] is JsonObject;
++            if ((obj.ExcludeUnique && unique) || (obj.ExcludeUnlimited && !unique) || (obj.ExcludeUnsaved && gift["unsaved"]!.GetValue<bool>())
++                || (obj.ExcludeSaved && !gift["unsaved"]!.GetValue<bool>()))
++            {
++                continue;
++            }
++
++            var saved = await gifts.ToSavedStarGiftAsync(gift, input.UserId);
++            if (saved is TSavedStarGift { FromId: TPeerUser from })
++            {
++                userIds.Add(from.UserId);
++            }
++
++            list.Add(saved);
++        }
++
++        var users = await userConverterService.GetUserListAsync(input, userIds.ToList());
++        return new TSavedStarGifts
++        {
++            Count = r["count"]?.GetValue<int>() ?? list.Count,
++            Gifts = list,
++            NextOffset = r["next_offset"] is JsonValue n && n.GetValue<int?>() is { } next ? next.ToString() : null,
++            Chats = [],
++            Users = new TVector<IUser>(users)
++        };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradeAttributesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradeAttributesHandler.cs
+index 84be1c4..8c3d30c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradeAttributesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradeAttributesHandler.cs
+@@ -1,17 +1,21 @@
+-namespace MyTelegram.Messenger.Handlers.Payments;
+-/// <summary>
+-/// Possible errors
+-/// Code Type Description
+-/// 400 STARGIFT_INVALID The passed gift is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGiftUpgradeAttributes"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetStarGiftUpgradeAttributesHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGiftUpgradeAttributes, MyTelegram.Schema.Payments.IStarGiftUpgradeAttributes>, IObjectHandler
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IStarGiftUpgradeAttributes> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftUpgradeAttributes obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.Payments;
++/// <summary>
++/// Possible errors
++/// Code Type Description
++/// 400 STARGIFT_INVALID The passed gift is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGiftUpgradeAttributes"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetStarGiftUpgradeAttributesHandler(ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGiftUpgradeAttributes, MyTelegram.Schema.Payments.IStarGiftUpgradeAttributes>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IStarGiftUpgradeAttributes> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftUpgradeAttributes obj)
++    {
++        return new TStarGiftUpgradeAttributes { Attributes = await gifts.GetAttributesAsync(obj.GiftId) };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradePreviewHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradePreviewHandler.cs
+index bcf69ef..d8c4e73 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradePreviewHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftUpgradePreviewHandler.cs
+@@ -1,19 +1,23 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Obtain a preview of the possible attributes (chosen randomly) a <a href="https://corefork.telegram.org/api/gifts">gift »</a> can receive after upgrading it to a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a>, see <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">here »</a> for more info.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 STARGIFT_INVALID The passed gift is invalid.
+-/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGiftUpgradePreview"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetStarGiftUpgradePreviewHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGiftUpgradePreview, MyTelegram.Schema.Payments.IStarGiftUpgradePreview>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IStarGiftUpgradePreview> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftUpgradePreview obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Obtain a preview of the possible attributes (chosen randomly) a <a href="https://corefork.telegram.org/api/gifts">gift »</a> can receive after upgrading it to a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a>, see <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">here »</a> for more info.
++/// Possible errors
++/// Code Type Description
++/// 400 STARGIFT_INVALID The passed gift is invalid.
++/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGiftUpgradePreview"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetStarGiftUpgradePreviewHandler(ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGiftUpgradePreview, MyTelegram.Schema.Payments.IStarGiftUpgradePreview>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IStarGiftUpgradePreview> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftUpgradePreview obj)
++    {
++        return new TStarGiftUpgradePreview { SampleAttributes = await gifts.GetAttributesAsync(obj.GiftId), Prices = [], NextPrices = [] };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftsHandler.cs
+index f691b43..7006ad1 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarGiftsHandler.cs
+@@ -1,17 +1,35 @@
+-using MyTelegram.Schema.Payments;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Get a list of available <a href="https://corefork.telegram.org/api/gifts">gifts, see here »</a> for more info.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGifts"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetStarGiftsHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGifts, MyTelegram.Schema.Payments.IStarGifts>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGifts obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.Payments.IStarGifts>(new TStarGifts { Gifts = [], Chats = [], Users = [] });
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Get a list of available <a href="https://corefork.telegram.org/api/gifts">gifts, see here »</a> for more info.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGifts"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetStarGiftsHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGifts, MyTelegram.Schema.Payments.IStarGifts>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGifts obj)
++    {
++        var list = new TVector<IStarGift>();
++        if (bot.Enabled)
++        {
++            var r = await bot.GetAsync("api/gifts/catalog");
++            if (r.Ok())
++            {
++                foreach (var t in r["gifts"]!.AsArray())
++                {
++                    list.Add(await gifts.ToStarGiftAsync(t!.AsObject()));
++                }
++            }
++        }
++
++        // Hash changes with the catalog so clients refresh it.
++        var hash = list.Aggregate(17, (h, g) => h * 31 + (int)((TStarGift)g).Id + (int)((TStarGift)g).Stars + (((TStarGift)g).SoldOut ? 1 : 0) + (((TStarGift)g).AvailabilityRemains ?? 0));
++        return new TStarGifts { Hash = hash, Gifts = list, Chats = [], Users = [] };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsStatusHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsStatusHandler.cs
+index a765106..026a628 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsStatusHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsStatusHandler.cs
+@@ -1,22 +1,36 @@
+-using MyTelegram.Converters.TLObjects.Payments;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Get the current <a href="https://corefork.telegram.org/api/stars">Telegram Stars balance</a> of the current account (with peer=<a href="https://corefork.telegram.org/constructor/inputPeerSelf">inputPeerSelf</a>), or the stars balance of the bot specified in <code>peer</code>.
+-/// Possible errors
+-/// Code Type Description
+-/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 PEER_ID_INVALID The provided peer id is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarsStatus"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetStarsStatusHandler(ILayeredService<IStarsStatusConverter> starsStatusLayeredService) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsStatus, MyTelegram.Schema.Payments.IStarsStatus>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsStatus obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.Payments.IStarsStatus>(starsStatusLayeredService.GetConverter(input.Layer).ToStarsStatus(obj.Ton));
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++using MyTelegram.Converters.TLObjects.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Get the current <a href="https://corefork.telegram.org/api/stars">Telegram Stars balance</a> of the current account (with peer=<a href="https://corefork.telegram.org/constructor/inputPeerSelf">inputPeerSelf</a>), or the stars balance of the bot specified in <code>peer</code>.
++/// Possible errors
++/// Code Type Description
++/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 PEER_ID_INVALID The provided peer id is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarsStatus"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetStarsStatusHandler(ILayeredService<IStarsStatusConverter> starsStatusLayeredService, ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsStatus, MyTelegram.Schema.Payments.IStarsStatus>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsStatus obj)
++    {
++        if (!bot.Enabled)
++        {
++            return starsStatusLayeredService.GetConverter(input.Layer).ToStarsStatus(obj.Ton);
++        }
++
++        // LarpGram internal balance (stars / TON), kept by the auth bot.
++        var r = await bot.GetAsync($"api/wallet/{await gifts.GetPhoneAsync(input.UserId)}");
++        IStarsAmount balance = obj.Ton
++            ? new TStarsTonAmount { Amount = r["ton_nano"]?.GetValue<long>() ?? 0 }
++            : new TStarsAmount { Amount = r["stars"]?.GetValue<long>() ?? 0 };
++        return new TStarsStatus { Balance = balance, Chats = [], Users = [] };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs
+index ec477e2..de144af 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs
+@@ -1,18 +1,30 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Obtain info about a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a> using a slug obtained from a <a href="https://corefork.telegram.org/api/links#collectible-gift-link">collectible gift link »</a>.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getUniqueStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetUniqueStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetUniqueStarGift, MyTelegram.Schema.Payments.IUniqueStarGift>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IUniqueStarGift> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetUniqueStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Obtain info about a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a> using a slug obtained from a <a href="https://corefork.telegram.org/api/links#collectible-gift-link">collectible gift link »</a>.
++/// Possible errors
++/// Code Type Description
++/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getUniqueStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetUniqueStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts, IUserConverterService userConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetUniqueStarGift, MyTelegram.Schema.Payments.IUniqueStarGift>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IUniqueStarGift> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetUniqueStarGift obj)
++    {
++        var r = await bot.GetAsync($"api/gifts/slug/{Uri.EscapeDataString(obj.Slug)}");
++        if (!r.Ok())
++        {
++            RpcErrors.RpcErrors400.StargiftSlugInvalid.ThrowRpcError();
++        }
++
++        var gift = r["gift"]!.AsObject();
++        var users = await userConverterService.GetUserListAsync(input, [gift["owner_id"]!.GetValue<long>()]);
++        return new TUniqueStarGift { Gift = await gifts.ToGiftAsync(gift), Chats = [], Users = new TVector<IUser>(users) };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SaveStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SaveStarGiftHandler.cs
+index 5ca0635..abfeb3f 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SaveStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SaveStarGiftHandler.cs
+@@ -1,21 +1,32 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Display or remove a <a href="https://corefork.telegram.org/api/gifts">received gift »</a> from our profile.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
+-/// 400 USER_ID_INVALID The provided user ID is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.saveStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class SaveStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSaveStarGift, IBool>
+-{
+-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestSaveStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Display or remove a <a href="https://corefork.telegram.org/api/gifts">received gift »</a> from our profile.
++/// Possible errors
++/// Code Type Description
++/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
++/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
++/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
++/// 400 USER_ID_INVALID The provided user ID is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.saveStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class SaveStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSaveStarGift, IBool>
++{
++    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestSaveStarGift obj)
++    {
++        var giftId = await gifts.ResolveGiftIdAsync(input.UserId, obj.Stargift);
++        var r = await bot.PostAsync("api/gifts/save", new { owner_id = input.UserId, gift_id = giftId, unsave = obj.Unsave });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        return new TBoolTrue();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
+index c825068..54a6678 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
+@@ -1,41 +1,83 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Make a payment using <a href="https://corefork.telegram.org/api/stars#using-stars">Telegram Stars, see here »</a> for more info.
+-/// Possible errors
+-/// Code Type Description
+-/// 406 API_GIFT_RESTRICTED_UPDATE_APP Please update the app to access the gift API.
+-/// 400 BALANCE_TOO_LOW The transaction cannot be completed because the current <a href="https://corefork.telegram.org/api/stars">Telegram Stars balance</a> is too low.
+-/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
+-/// 400 BOT_INVOICE_INVALID The specified invoice is invalid.
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 FORM_EXPIRED The form was generated more than 10 minutes ago and has expired, please re-generate it using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and pass the new <code>form_id</code>.
+-/// 400 FORM_ID_EMPTY The specified form ID is empty.
+-/// 400 FORM_SUBMIT_DUPLICATE The same payment form was already submitted.  .
+-/// 400 FORM_UNSUPPORTED Please update your client.
+-/// 400 GIFT_STARS_INVALID The specified amount of stars is invalid.
+-/// 400 MEDIA_ALREADY_PAID You already paid for the specified media.
+-/// 400 MONTH_INVALID The number of months specified in inputInvoicePremiumGiftStars.months is invalid.
+-/// 400 PEER_ID_INVALID The provided peer id is invalid.
+-/// 406 PRECHECKOUT_FAILED Precheckout failed, a detailed and localized description for the error will be emitted via an <a href="https://corefork.telegram.org/api/errors#406-not-acceptable">updateServiceNotification as specified here »</a>.
+-/// 400 PURPOSE_INVALID The specified payment purpose is invalid.
+-/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
+-/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
+-/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
+-/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
+-/// 400 STARGIFT_USAGE_LIMITED The gift is sold out.
+-/// 400 STARGIFT_USER_USAGE_LIMITED You've reached the starGift.limited_per_user limit, you can't buy any more gifts of this type.
+-/// 406 STARS_FORM_AMOUNT_MISMATCH The form amount has changed, please fetch the new form using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and restart the process.
+-/// 400 TO_ID_INVALID The specified <code>to_id</code> of the passed inputInvoiceStarGiftResale or inputInvoiceStarGiftTransfer is invalid.
+-/// 400 USER_ID_INVALID The provided user ID is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.sendStarsForm"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class SendStarsFormHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSendStarsForm, MyTelegram.Schema.Payments.IPaymentResult>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IPaymentResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestSendStarsForm obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Make a payment using <a href="https://corefork.telegram.org/api/stars#using-stars">Telegram Stars, see here »</a> for more info.
++/// Possible errors
++/// Code Type Description
++/// 406 API_GIFT_RESTRICTED_UPDATE_APP Please update the app to access the gift API.
++/// 400 BALANCE_TOO_LOW The transaction cannot be completed because the current <a href="https://corefork.telegram.org/api/stars">Telegram Stars balance</a> is too low.
++/// 403 BOT_ACCESS_FORBIDDEN The specified method <em>can</em> be used over a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">business connection</a> for some operations, but the specified query attempted an operation that is not allowed over a business connection.
++/// 400 BOT_INVOICE_INVALID The specified invoice is invalid.
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 FORM_EXPIRED The form was generated more than 10 minutes ago and has expired, please re-generate it using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and pass the new <code>form_id</code>.
++/// 400 FORM_ID_EMPTY The specified form ID is empty.
++/// 400 FORM_SUBMIT_DUPLICATE The same payment form was already submitted.  .
++/// 400 FORM_UNSUPPORTED Please update your client.
++/// 400 GIFT_STARS_INVALID The specified amount of stars is invalid.
++/// 400 MEDIA_ALREADY_PAID You already paid for the specified media.
++/// 400 MONTH_INVALID The number of months specified in inputInvoicePremiumGiftStars.months is invalid.
++/// 400 PEER_ID_INVALID The provided peer id is invalid.
++/// 406 PRECHECKOUT_FAILED Precheckout failed, a detailed and localized description for the error will be emitted via an <a href="https://corefork.telegram.org/api/errors#406-not-acceptable">updateServiceNotification as specified here »</a>.
++/// 400 PURPOSE_INVALID The specified payment purpose is invalid.
++/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
++/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
++/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
++/// 400 STARGIFT_SLUG_INVALID The specified gift slug is invalid.
++/// 400 STARGIFT_USAGE_LIMITED The gift is sold out.
++/// 400 STARGIFT_USER_USAGE_LIMITED You've reached the starGift.limited_per_user limit, you can't buy any more gifts of this type.
++/// 406 STARS_FORM_AMOUNT_MISMATCH The form amount has changed, please fetch the new form using <a href="https://corefork.telegram.org/method/payments.getPaymentForm">payments.getPaymentForm</a> and restart the process.
++/// 400 TO_ID_INVALID The specified <code>to_id</code> of the passed inputInvoiceStarGiftResale or inputInvoiceStarGiftTransfer is invalid.
++/// 400 USER_ID_INVALID The provided user ID is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.sendStarsForm"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
++/// </remarks>
++internal sealed class SendStarsFormHandler(ILarpBotClient bot, ILarpGiftService gifts, IPeerHelper peerHelper, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSendStarsForm, MyTelegram.Schema.Payments.IPaymentResult>
++{
++    protected override async Task<MyTelegram.Schema.Payments.IPaymentResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestSendStarsForm obj)
++    {
++        if (!bot.Enabled)
++        {
++            throw new NotImplementedException();
++        }
++
++        var phone = await gifts.GetPhoneAsync(input.UserId);
++        switch (obj.Invoice)
++        {
++            case TInputInvoiceStarGift g:
++            {
++                var peer = peerHelper.GetPeer(g.Peer, input.UserId);
++                if (peer.PeerType != PeerType.User)
++                {
++                    RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
++                }
++
++                var r = await bot.PostAsync("api/gifts/send", new
++                {
++                    from_id = input.UserId, from_phone = phone, to_id = peer.PeerId, gift_type_id = g.GiftId,
++                    message = (g.Message as TTextWithEntities)?.Text, name_hidden = g.HideName, include_upgrade = g.IncludeUpgrade
++                });
++                if (!r.Ok())
++                {
++                    gifts.Throw(r);
++                }
++
++                await eventBus.PublishAsync(new LarpGiftMessageEvent("gift", r["gift"]!["id"]!.GetValue<long>(), input.UserId, peer.PeerId));
++                break;
++            }
++            case TInputInvoiceStarGiftUpgrade u:
++                await LarpGiftActions.UpgradeAsync(bot, gifts, eventBus, input.UserId, phone, u.Stargift);
++                break;
++            default:
++                RpcErrors.RpcErrors400.InvoiceInvalid.ThrowRpcError();
++                break;
++        }
++
++        // The gift message itself arrives as a regular update.
++        return new TPaymentResult { Updates = LarpGiftActions.EmptyUpdates() };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
+index 1ff3240..40345bb 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
+@@ -1,28 +1,46 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Transfer a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a> to another user or channel: can only be used if transfer is free (i.e. <a href="https://corefork.telegram.org/constructor/messageActionStarGiftUnique">messageActionStarGiftUnique</a>.<code>transfer_stars</code> is not set); see <a href="https://corefork.telegram.org/api/gifts#transferring-collectible-gifts">here »</a> for more info on the full flow (including the different flow to use in case the transfer isn't free).
+-/// Possible errors
+-/// Code Type Description
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
+-/// 400 PAYMENT_REQUIRED Payment is required for this action, see <a href="https://corefork.telegram.org/api/gifts">here »</a> for more info.
+-/// 400 PEER_ID_INVALID The provided peer id is invalid.
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
+-/// 400 STARGIFT_NOT_OWNER  
+-/// 400 STARGIFT_NOT_UNIQUE  
+-/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
+-/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
+-/// 400 STARGIFT_TRANSFER_TOO_EARLY_%d You cannot transfer this gift yet, wait %d seconds.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.transferStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class TransferStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestTransferStarGift, MyTelegram.Schema.IUpdates>
+-{
+-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestTransferStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Transfer a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a> to another user or channel: can only be used if transfer is free (i.e. <a href="https://corefork.telegram.org/constructor/messageActionStarGiftUnique">messageActionStarGiftUnique</a>.<code>transfer_stars</code> is not set); see <a href="https://corefork.telegram.org/api/gifts#transferring-collectible-gifts">here »</a> for more info on the full flow (including the different flow to use in case the transfer isn't free).
++/// Possible errors
++/// Code Type Description
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
++/// 400 PAYMENT_REQUIRED Payment is required for this action, see <a href="https://corefork.telegram.org/api/gifts">here »</a> for more info.
++/// 400 PEER_ID_INVALID The provided peer id is invalid.
++/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
++/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
++/// 400 STARGIFT_NOT_OWNER  
++/// 400 STARGIFT_NOT_UNIQUE  
++/// 400 STARGIFT_OWNER_INVALID You cannot transfer or sell a gift owned by another user.
++/// 400 STARGIFT_PEER_INVALID The specified inputSavedStarGiftChat.peer is invalid.
++/// 400 STARGIFT_TRANSFER_TOO_EARLY_%d You cannot transfer this gift yet, wait %d seconds.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.transferStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class TransferStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts, IPeerHelper peerHelper, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestTransferStarGift, MyTelegram.Schema.IUpdates>
++{
++    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestTransferStarGift obj)
++    {
++        var giftId = await gifts.ResolveGiftIdAsync(input.UserId, obj.Stargift);
++        var to = peerHelper.GetPeer(obj.ToId, input.UserId);
++        if (to.PeerType != PeerType.User)
++        {
++            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
++        }
++
++        var r = await bot.PostAsync("api/gifts/transfer", new { owner_id = input.UserId, gift_id = giftId, to_id = to.PeerId });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        await eventBus.PublishAsync(new LarpGiftMessageEvent("transfer", giftId, input.UserId, to.PeerId));
++        return LarpGiftActions.EmptyUpdates();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpgradeStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpgradeStarGiftHandler.cs
+index 8d38407..1b01331 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpgradeStarGiftHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpgradeStarGiftHandler.cs
+@@ -1,24 +1,29 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Upgrade a <a href="https://corefork.telegram.org/api/gifts">gift</a> to a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a>: can only be used if the upgrade was already paid by the gift sender; see <a href="https://corefork.telegram.org/api/gifts#upgrade-a-gift-to-a-collectible-gift">here »</a> for more info on the full flow (including the different flow to use in case the upgrade was not paid by the gift sender).
+-/// Possible errors
+-/// Code Type Description
+-/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
+-/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
+-/// 400 PAYMENT_REQUIRED Payment is required for this action, see <a href="https://corefork.telegram.org/api/gifts">here »</a> for more info.
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_ALREADY_CONVERTED The specified star gift was already converted to Stars.
+-/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
+-/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.upgradeStarGift"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class UpgradeStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpgradeStarGift, MyTelegram.Schema.IUpdates>
+-{
+-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpgradeStarGift obj)
+-    {
+-        throw new NotImplementedException();
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++/// <summary>
++/// Upgrade a <a href="https://corefork.telegram.org/api/gifts">gift</a> to a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a>: can only be used if the upgrade was already paid by the gift sender; see <a href="https://corefork.telegram.org/api/gifts#upgrade-a-gift-to-a-collectible-gift">here »</a> for more info on the full flow (including the different flow to use in case the upgrade was not paid by the gift sender).
++/// Possible errors
++/// Code Type Description
++/// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
++/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
++/// 400 PAYMENT_REQUIRED Payment is required for this action, see <a href="https://corefork.telegram.org/api/gifts">here »</a> for more info.
++/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
++/// 400 STARGIFT_ALREADY_CONVERTED The specified star gift was already converted to Stars.
++/// 400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.
++/// 400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.
++/// <para><c>See <a href="https://corefork.telegram.org/method/payments.upgradeStarGift"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
++/// </remarks>
++internal sealed class UpgradeStarGiftHandler(ILarpBotClient bot, ILarpGiftService gifts, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpgradeStarGift, MyTelegram.Schema.IUpdates>
++{
++    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpgradeStarGift obj)
++    {
++        await LarpGiftActions.UpgradeAsync(bot, gifts, eventBus, input.UserId, await gifts.GetPhoneAsync(input.UserId), obj.Stargift);
++        return LarpGiftActions.EmptyUpdates();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs
+index 4962d25..085d6b1 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs
+@@ -1,95 +1,101 @@
+-using MyTelegram.Messenger.Services.Impl;
+-using TUserFull = MyTelegram.Schema.Users.TUserFull;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
+-/// <summary>
+-/// Returns extended user info by ID.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 CHANNEL_INVALID The provided channel is invalid.
+-/// 400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.
+-/// 400 MSG_ID_INVALID Invalid message ID provided.
+-/// 400 USERNAME_OCCUPIED The provided username is already occupied.
+-/// 400 USER_ID_INVALID The provided user ID is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerSettingsConverter> peerSettingsLayeredService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IContactHelper contactHelper, IPeerSettingsAppService peerSettingsAppService,
+-    IChatConverterService chatConverterService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+-{
+-    protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
+-    {
+-        var selfUserId = input.UserId;
+-        var targetPeer = peerHelper.GetPeer(obj.Id, input.UserId);
+-        var targetUserId = targetPeer.PeerId;
+-        var userReadModel = await userAppService.GetAsync(targetPeer.PeerId);
+-        if (userReadModel == null)
+-        {
+-            //RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
+-            throw new RpcException(RpcErrors.RpcErrors400.UserIdInvalid);
+-        }
+-
+-        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModel);
+-        var privacyReadModels = await privacyAppService.GetPrivacyListAsync(targetUserId);
+-        var contactReadModels = await queryProcessor.ProcessAsync(new GetContactListBySelfIdAndTargetUserIdQuery(input.UserId, targetUserId));
+-        var myContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == selfUserId && p.TargetUserId == targetUserId);
+-        var targetUserContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == targetUserId && p.TargetUserId == selfUserId);
+-        var peerNotifySettingsId = PeerNotifySettingsId.Create(selfUserId, targetPeer.PeerType, targetPeer.PeerId);
+-        var peerNotifySettingReadModel = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(peerNotifySettingsId.Value));
+-        var peerSettingReadModel = await peerSettingsAppService.GetPeerSettingsAsync(input.UserId, targetPeer.PeerId);
+-        var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel); // await contactAppService.GetContactTypeAsync(input.UserId, targetPeer.PeerId);
+-        var peerSettings = peerSettingsLayeredService.GetConverter(input.Layer).ToPeerSettings(input.UserId, targetPeer.PeerId, peerSettingReadModel, contactType);
+-        var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(input.Layer).ToPeerNotifySettings(peerNotifySettingReadModel?.NotifySettings ?? PeerNotifySettings.DefaultSettings);
+-        var userFull = await userConverterService.ToUserFullAsync(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels);
+-        userFull.Settings = peerSettings;
+-        userFull.NotifySettings = peerNotifySettings;
+-        userFull.Blocked = await blockCacheAppService.IsBlockedAsync(input.UserId, targetPeer.PeerId);
+-        var user = await userConverterService.ToUserAsync(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels);
+-        await SetPersonalChannelAsync(input, userReadModel, userFull);
+-        await SetCommonChatCountAsync(input, userReadModel, userFull);
+-        var result = new TUserFull
+-        {
+-            Chats = [],
+-            FullUser = userFull,
+-            Users = new TVector<IUser>(user)
+-        };
+-        if (userReadModel.PersonalChannelId != null)
+-        {
+-            var channel = await chatConverterService.GetChannelAsync(input, userReadModel.PersonalChannelId.Value,
+-                false, null, false);
+-            if (channel != null!)
+-            {
+-                result.Chats.Add(channel);
+-            }
+-            else
+-            {
+-                userFull.PersonalChannelId = null;
+-                userFull.PersonalChannelMessage = null;
+-            }
+-
+-        }
+-
+-        return result;
+-    }
+-
+-    private async Task SetCommonChatCountAsync(IRequestInput input, IUserReadModel userReadModel, IUserFull userFull)
+-    {
+-        var count = await queryProcessor.ProcessAsync(new GetCommonChatCountQuery(input.UserId, userReadModel.UserId));
+-        userFull.CommonChatsCount = count;
+-    }
+-
+-    private async Task SetPersonalChannelAsync(IRequestInput input, IUserReadModel userReadModel, IUserFull userFull)
+-    {
+-        if (userReadModel.PersonalChannelId.HasValue)
+-        {
+-            var channelTopMessageId = await queryProcessor.ProcessAsync(new GetChannelTopMessageIdQuery(userReadModel.PersonalChannelId.Value));
+-            if (channelTopMessageId.HasValue)
+-            {
+-                userFull.PersonalChannelId = userReadModel.PersonalChannelId;
+-                userFull.PersonalChannelMessage = channelTopMessageId.Value;
+-            }
+-        }
+-    }
++using MyTelegram.Messenger.Services.Impl;
++using TUserFull = MyTelegram.Schema.Users.TUserFull;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
++/// <summary>
++/// Returns extended user info by ID.
++/// Possible errors
++/// Code Type Description
++/// 400 CHANNEL_INVALID The provided channel is invalid.
++/// 400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.
++/// 400 MSG_ID_INVALID Invalid message ID provided.
++/// 400 USERNAME_OCCUPIED The provided username is already occupied.
++/// 400 USER_ID_INVALID The provided user ID is invalid.
++/// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
++/// </summary>
++/// <remarks>
++/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
++/// </remarks>
++internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerSettingsConverter> peerSettingsLayeredService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IContactHelper contactHelper, IPeerSettingsAppService peerSettingsAppService,
++    IChatConverterService chatConverterService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, MyTelegram.Messenger.Services.LarpGram.ILarpBotClient larpBot) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
++{
++    protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
++    {
++        var selfUserId = input.UserId;
++        var targetPeer = peerHelper.GetPeer(obj.Id, input.UserId);
++        var targetUserId = targetPeer.PeerId;
++        var userReadModel = await userAppService.GetAsync(targetPeer.PeerId);
++        if (userReadModel == null)
++        {
++            //RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
++            throw new RpcException(RpcErrors.RpcErrors400.UserIdInvalid);
++        }
++
++        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModel);
++        var privacyReadModels = await privacyAppService.GetPrivacyListAsync(targetUserId);
++        var contactReadModels = await queryProcessor.ProcessAsync(new GetContactListBySelfIdAndTargetUserIdQuery(input.UserId, targetUserId));
++        var myContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == selfUserId && p.TargetUserId == targetUserId);
++        var targetUserContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == targetUserId && p.TargetUserId == selfUserId);
++        var peerNotifySettingsId = PeerNotifySettingsId.Create(selfUserId, targetPeer.PeerType, targetPeer.PeerId);
++        var peerNotifySettingReadModel = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(peerNotifySettingsId.Value));
++        var peerSettingReadModel = await peerSettingsAppService.GetPeerSettingsAsync(input.UserId, targetPeer.PeerId);
++        var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel); // await contactAppService.GetContactTypeAsync(input.UserId, targetPeer.PeerId);
++        var peerSettings = peerSettingsLayeredService.GetConverter(input.Layer).ToPeerSettings(input.UserId, targetPeer.PeerId, peerSettingReadModel, contactType);
++        var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(input.Layer).ToPeerNotifySettings(peerNotifySettingReadModel?.NotifySettings ?? PeerNotifySettings.DefaultSettings);
++        var userFull = await userConverterService.ToUserFullAsync(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels);
++        userFull.Settings = peerSettings;
++        userFull.NotifySettings = peerNotifySettings;
++        userFull.Blocked = await blockCacheAppService.IsBlockedAsync(input.UserId, targetPeer.PeerId);
++        var user = await userConverterService.ToUserAsync(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels);
++        await SetPersonalChannelAsync(input, userReadModel, userFull);
++        await SetCommonChatCountAsync(input, userReadModel, userFull);
++        if (larpBot.Enabled && userFull is MyTelegram.Schema.TUserFull larpUserFull)
++        {
++            // LarpGram: number of gifts shown on the profile.
++            var gifts = await larpBot.GetAsync($"api/gifts/user/{targetUserId}?viewer={selfUserId}&limit=1");
++            larpUserFull.StargiftsCount = gifts["count"]?.GetValue<int>() ?? 0;
++        }
++        var result = new TUserFull
++        {
++            Chats = [],
++            FullUser = userFull,
++            Users = new TVector<IUser>(user)
++        };
++        if (userReadModel.PersonalChannelId != null)
++        {
++            var channel = await chatConverterService.GetChannelAsync(input, userReadModel.PersonalChannelId.Value,
++                false, null, false);
++            if (channel != null!)
++            {
++                result.Chats.Add(channel);
++            }
++            else
++            {
++                userFull.PersonalChannelId = null;
++                userFull.PersonalChannelMessage = null;
++            }
++
++        }
++
++        return result;
++    }
++
++    private async Task SetCommonChatCountAsync(IRequestInput input, IUserReadModel userReadModel, IUserFull userFull)
++    {
++        var count = await queryProcessor.ProcessAsync(new GetCommonChatCountQuery(input.UserId, userReadModel.UserId));
++        userFull.CommonChatsCount = count;
++    }
++
++    private async Task SetPersonalChannelAsync(IRequestInput input, IUserReadModel userReadModel, IUserFull userFull)
++    {
++        if (userReadModel.PersonalChannelId.HasValue)
++        {
++            var channelTopMessageId = await queryProcessor.ProcessAsync(new GetChannelTopMessageIdQuery(userReadModel.PersonalChannelId.Value));
++            if (channelTopMessageId.HasValue)
++            {
++                userFull.PersonalChannelId = userReadModel.PersonalChannelId;
++                userFull.PersonalChannelMessage = channelTopMessageId.Value;
++            }
++        }
++    }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs
+new file mode 100644
+index 0000000..a2a5c37
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs
+@@ -0,0 +1,73 @@
++using System.Net.Http.Json;
++using System.Text.Json;
++using System.Text.Json.Nodes;
++using Microsoft.Extensions.Configuration;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// HTTP client for the LarpGram auth bot API (numbers, wallet, gifts).
++/// Configured with LarpBot__BaseUrl and LarpBot__Secret. When BaseUrl is empty the
++/// LarpGram features are disabled and upstream behaviour is kept.
++/// </summary>
++public interface ILarpBotClient
++{
++    bool Enabled { get; }
++    Task<JsonObject> GetAsync(string path);
++    Task<JsonObject> PostAsync(string path, object body);
++}
++
++public class LarpBotClient : ILarpBotClient, ISingletonDependency
++{
++    private readonly HttpClient? _http;
++    private readonly ILogger<LarpBotClient> _logger;
++
++    public LarpBotClient(IConfiguration configuration, ILogger<LarpBotClient> logger)
++    {
++        _logger = logger;
++        var baseUrl = configuration["LarpBot:BaseUrl"];
++        if (!string.IsNullOrWhiteSpace(baseUrl))
++        {
++            _http = new HttpClient { BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(10) };
++            _http.DefaultRequestHeaders.Add("X-Api-Secret", configuration["LarpBot:Secret"] ?? string.Empty);
++        }
++    }
++
++    public bool Enabled => _http != null;
++
++    public Task<JsonObject> GetAsync(string path) => SendAsync(new HttpRequestMessage(HttpMethod.Get, path.TrimStart('/')));
++
++    public Task<JsonObject> PostAsync(string path, object body) =>
++        SendAsync(new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'))
++        {
++            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body, LarpJson.Options), System.Text.Encoding.UTF8, new System.Net.Http.Headers.MediaTypeHeaderValue("application/json"))
++        });
++
++    private async Task<JsonObject> SendAsync(HttpRequestMessage request)
++    {
++        if (_http == null)
++        {
++            throw new InvalidOperationException("LarpBot is not configured");
++        }
++
++        try
++        {
++            using var response = await _http.SendAsync(request);
++            var text = await response.Content.ReadAsStringAsync();
++            return JsonNode.Parse(text) as JsonObject ?? new JsonObject { ["ok"] = false, ["error"] = "BAD_REPLY" };
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "LarpBot request {Path} failed", request.RequestUri);
++            return new JsonObject { ["ok"] = false, ["error"] = "BOT_UNAVAILABLE" };
++        }
++    }
++}
++
++public static class LarpJson
++{
++    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
++
++    public static bool Ok(this JsonObject o) => o["ok"]?.GetValue<bool>() == true;
++    public static string Err(this JsonObject o) => o["error"]?.GetValue<string>() ?? "UNKNOWN";
++}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs
+new file mode 100644
+index 0000000..eaba660
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs
+@@ -0,0 +1,26 @@
++using MyTelegram.EventBus;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++public static class LarpGiftActions
++{
++    public static TUpdates EmptyUpdates() => new()
++    {
++        Updates = [], Users = [], Chats = [], Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Seq = 0
++    };
++
++    public static async Task UpgradeAsync(ILarpBotClient bot, ILarpGiftService gifts, IEventBus eventBus, long userId, string phone,
++        IInputSavedStarGift stargift)
++    {
++        var giftId = await gifts.ResolveGiftIdAsync(userId, stargift);
++        var r = await bot.PostAsync("api/gifts/upgrade", new { owner_id = userId, owner_phone = phone, gift_id = giftId });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        // Post the upgrade into the chat with whoever gave the gift (or Saved Messages).
++        var fromId = r["gift"]!["from_id"]?.GetValue<long?>() ?? userId;
++        await eventBus.PublishAsync(new LarpGiftMessageEvent("upgrade", giftId, userId, fromId));
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
+new file mode 100644
+index 0000000..41406d2
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
+@@ -0,0 +1,22 @@
++using System.Buffers;
++using JsonSerializer = System.Text.Json.JsonSerializer;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// Published by gift handlers (which run on the query server) and handled on the command server,
++/// which posts the gift service message into the chat between <see cref="FromUserId"/> and <see cref="ToUserId"/>.
++/// Kind: "gift" | "upgrade" | "transfer".
++/// </summary>
++public record LarpGiftMessageEvent(string Kind, long GiftId, long FromUserId, long ToUserId);
++
++public class LarpGiftMessageEventSerializer : IEventDataSerializer<LarpGiftMessageEvent>, ITransientDependency
++{
++    public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);
++
++    public void Serialize(IBufferWriter<byte> writer, LarpGiftMessageEvent data) =>
++        writer.Write(JsonSerializer.SerializeToUtf8Bytes(data, LarpJson.Options));
++
++    public LarpGiftMessageEvent Deserialize(ReadOnlyMemory<byte> buffer) =>
++        JsonSerializer.Deserialize<LarpGiftMessageEvent>(buffer.Span, LarpJson.Options)!;
++}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
+new file mode 100644
+index 0000000..f8f6935
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
+@@ -0,0 +1,248 @@
++using System.Text.Json.Nodes;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// LarpGram gifts and NFTs. State lives in the auth bot (see bot/app/gifts.py);
++/// this service maps it to MTProto objects. Gifts exist only inside LarpGram.
++/// </summary>
++public interface ILarpGiftService
++{
++    bool Enabled { get; }
++    Task<string> GetPhoneAsync(long userId);
++    Task<IStarGift> ToStarGiftAsync(JsonObject type);
++    Task<IStarGift> ToGiftAsync(JsonObject gift);
++    Task<ISavedStarGift> ToSavedStarGiftAsync(JsonObject gift, long viewerId);
++    Task<long> ResolveGiftIdAsync(long selfUserId, IInputSavedStarGift input);
++    Task<TVector<IStarGiftAttribute>> GetAttributesAsync(long giftTypeId);
++    void Throw(JsonObject reply);
++    int ToMsgId(long giftId);
++}
++
++public class LarpGiftService(
++    ILarpBotClient bot,
++    IQueryProcessor queryProcessor,
++    IUserAppService userAppService,
++    ILayeredService<IDocumentConverter> documentLayeredService,
++    ILogger<LarpGiftService> logger) : ILarpGiftService, ITransientDependency
++{
++    // Gifts shown in profiles are addressed by msg_id = MsgIdBase + gift id (see ResolveGiftIdAsync).
++    public const int MsgIdBase = 1_000_000_000;
++
++    public bool Enabled => bot.Enabled;
++
++    public int ToMsgId(long giftId) => MsgIdBase + (int)giftId;
++
++    public async Task<string> GetPhoneAsync(long userId)
++    {
++        var user = await userAppService.GetAsync(userId);
++        return user.PhoneNumber;
++    }
++
++    public void Throw(JsonObject reply)
++    {
++        var code = reply.Err();
++        logger.LogInformation("LarpGram gift error {Code}", code);
++        var error = code switch
++        {
++            "BALANCE_TOO_LOW" => RpcErrors.RpcErrors400.BalanceTooLow,
++            "STARGIFT_NOT_FOUND" => RpcErrors.RpcErrors400.StargiftNotFound,
++            "STARGIFT_NOT_OWNER" => RpcErrors.RpcErrors400.StargiftNotOwner,
++            "STARGIFT_ALREADY_UPGRADED" => RpcErrors.RpcErrors400.StargiftAlreadyUpgraded,
++            "PEER_ID_INVALID" => RpcErrors.RpcErrors400.PeerIdInvalid,
++            _ => RpcErrors.RpcErrors400.StargiftInvalid
++        };
++        error.ThrowRpcError();
++    }
++
++    private async Task<IDocument> GetDocumentAsync(long? docId)
++    {
++        if (docId is null or 0)
++        {
++            return new TDocumentEmpty { Id = 0 };
++        }
++
++        var readModel = await queryProcessor.ProcessAsync(new GetDocumentByIdQuery(docId.Value));
++        if (readModel == null)
++        {
++            logger.LogWarning("LarpGram gift sticker document {DocId} not found", docId);
++            return new TDocumentEmpty { Id = docId.Value };
++        }
++
++        return documentLayeredService.GetConverter(0).ToDocument(readModel);
++    }
++
++    private static long L(JsonNode? n) => n?.GetValue<long>() ?? 0;
++    private static int I(JsonNode? n) => n?.GetValue<int>() ?? 0;
++    private static string S(JsonNode? n) => n?.GetValue<string>() ?? string.Empty;
++    private static IPeer UserPeer(long id) => new TPeerUser { UserId = id };
++
++    public async Task<IStarGift> ToStarGiftAsync(JsonObject t)
++    {
++        var limited = t["limited_total"] is JsonValue lv && lv.GetValue<int?>() is > 0;
++        var gift = new TStarGift
++        {
++            Id = L(t["id"]),
++            Title = S(t["title"]),
++            Sticker = await GetDocumentAsync(L(t["doc_id"])),
++            Stars = L(t["stars"]),
++            ConvertStars = L(t["convert_stars"]),
++            UpgradeStars = L(t["upgrade_stars"]) > 0 ? L(t["upgrade_stars"]) : null,
++            Limited = limited,
++            SoldOut = t["sold_out"]?.GetValue<bool>() == true,
++        };
++        if (limited)
++        {
++            var total = I(t["limited_total"]);
++            gift.AvailabilityTotal = total;
++            gift.AvailabilityRemains = Math.Max(0, total - I(t["sold"]));
++        }
++
++        return gift;
++    }
++
++    private static IStarGiftAttributeRarity Rarity(int permille) => new TStarGiftAttributeRarity { Permille = permille };
++
++    private async Task<IStarGiftAttribute> ToAttributeAsync(JsonObject a)
++    {
++        var permille = I(a["rarity_permille"]);
++        return S(a["kind"]) switch
++        {
++            "model" => new TStarGiftAttributeModel
++            {
++                Name = S(a["name"]), Document = await GetDocumentAsync(L(a["doc_id"])),
++                Rarity = Rarity(permille), RarityPermille = permille
++            },
++            "pattern" => new TStarGiftAttributePattern
++            {
++                Name = S(a["name"]), Document = await GetDocumentAsync(L(a["doc_id"])),
++                Rarity = Rarity(permille), RarityPermille = permille
++            },
++            _ => new TStarGiftAttributeBackdrop
++            {
++                Name = S(a["name"]), BackdropId = I(a["id"]),
++                CenterColor = I(a["center_color"]), EdgeColor = I(a["edge_color"]),
++                PatternColor = I(a["pattern_color"]), TextColor = I(a["text_color"]),
++                Rarity = Rarity(permille), RarityPermille = permille
++            }
++        };
++    }
++
++    /// <summary>Regular gift → starGift, upgraded gift → starGiftUnique.</summary>
++    public async Task<IStarGift> ToGiftAsync(JsonObject g)
++    {
++        var type = g["type"]!.AsObject();
++        if (g["unique"] is not JsonObject u)
++        {
++            return await ToStarGiftAsync(type);
++        }
++
++        var attributes = new TVector<IStarGiftAttribute>
++        {
++            await ToAttributeAsync(u["model"]!.AsObject()),
++            await ToAttributeAsync(u["pattern"]!.AsObject()),
++            await ToAttributeAsync(u["backdrop"]!.AsObject()),
++        };
++        return new TStarGiftUnique
++        {
++            Id = L(g["id"]),
++            GiftId = L(type["id"]),
++            // "LarpGram" in the title marks it as an internal collectible.
++            Title = $"{S(u["title"])} · LarpGram",
++            Slug = S(u["slug"]),
++            Num = I(u["num"]),
++            OwnerId = UserPeer(L(g["owner_id"])),
++            Attributes = attributes,
++            AvailabilityIssued = I(u["total"]),
++            AvailabilityTotal = Math.Max(I(u["total"]), I(type["limited_total"]) is > 0 and var lt ? lt : I(type["sold"])),
++        };
++    }
++
++    public async Task<ISavedStarGift> ToSavedStarGiftAsync(JsonObject g, long viewerId)
++    {
++        var giftId = L(g["id"]);
++        var isOwner = L(g["owner_id"]) == viewerId;
++        var nameHidden = g["name_hidden"]?.GetValue<bool>() == true;
++        var type = g["type"]!.AsObject();
++        var isUnique = g["unique"] is JsonObject;
++        var saved = new TSavedStarGift
++        {
++            Date = I(g["date"]),
++            Gift = await ToGiftAsync(g),
++            MsgId = ToMsgId(giftId),
++            NameHidden = nameHidden,
++            Unsaved = g["unsaved"]?.GetValue<bool>() == true,
++            FromId = g["from_id"] is JsonValue f && (!nameHidden || isOwner) && f.GetValue<long?>() is > 0 and var fromId
++                ? UserPeer(fromId) : null,
++            Message = string.IsNullOrEmpty(S(g["message"])) ? null : new TTextWithEntities { Text = S(g["message"]), Entities = [] },
++        };
++        if (isOwner && !isUnique)
++        {
++            saved.ConvertStars = L(type["convert_stars"]);
++            var prepaid = g["prepaid_upgrade"]?.GetValue<bool>() == true;
++            if (L(type["upgrade_stars"]) > 0)
++            {
++                saved.CanUpgrade = true;
++                saved.UpgradeStars = prepaid ? L(type["upgrade_stars"]) : null;
++            }
++        }
++
++        return saved;
++    }
++
++    public async Task<long> ResolveGiftIdAsync(long selfUserId, IInputSavedStarGift input)
++    {
++        switch (input)
++        {
++            case TInputSavedStarGiftUser user when user.MsgId >= MsgIdBase:
++                return user.MsgId - MsgIdBase;
++            case TInputSavedStarGiftUser user:
++            {
++                // Gift service message in a chat: the gift id is stored in the action's saved_id.
++                var message = await queryProcessor.ProcessAsync(
++                    new GetMessageByIdQuery(MessageId.Create(selfUserId, user.MsgId).Value));
++                var savedId = message?.MessageAction switch
++                {
++                    TMessageActionStarGift a => a.SavedId,
++                    TMessageActionStarGiftUnique a => a.SavedId,
++                    _ => null
++                };
++                if (savedId is null)
++                {
++                    RpcErrors.RpcErrors400.StargiftNotFound.ThrowRpcError();
++                }
++
++                return savedId!.Value;
++            }
++            case TInputSavedStarGiftSlug slug:
++            {
++                var r = await bot.GetAsync($"api/gifts/slug/{Uri.EscapeDataString(slug.Slug)}");
++                if (!r.Ok())
++                {
++                    Throw(r);
++                }
++
++                return L(r["gift"]!["id"]);
++            }
++            default:
++                RpcErrors.RpcErrors400.StargiftNotFound.ThrowRpcError();
++                return 0;
++        }
++    }
++
++    public async Task<TVector<IStarGiftAttribute>> GetAttributesAsync(long giftTypeId)
++    {
++        var r = await bot.GetAsync($"api/gifts/attrs/{giftTypeId}");
++        var list = new TVector<IStarGiftAttribute>();
++        if (r.Ok())
++        {
++            foreach (var a in r["attrs"]!.AsArray())
++            {
++                list.Add(await ToAttributeAsync(a!.AsObject()));
++            }
++        }
++
++        return list;
++    }
++}
+diff --git a/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs b/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs
+index e160820..532f186 100644
+--- a/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs
++++ b/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs
+@@ -1,6 +1,6 @@
+ ﻿namespace MyTelegram.SmsSender.EventHandlers;
+ 
+-public class AppCodeEventHandler(ISmsSenderFactory smsSenderFactory, ILogger<AppCodeEventHandler> logger)
++public class AppCodeEventHandler(ISmsSenderFactory smsSenderFactory, ILogger<AppCodeEventHandler> logger, Microsoft.Extensions.Options.IOptions<LarpBotOptions> larpBot)
+     : IEventHandler<AppCodeCreatedIntegrationEvent>, ITransientDependency
+ {
+     public async Task HandleEventAsync(AppCodeCreatedIntegrationEvent eventData)
+@@ -18,6 +18,12 @@ public class AppCodeEventHandler(ISmsSenderFactory smsSenderFactory, ILogger<App
+             return;
+         }
+ 
++        if (!string.IsNullOrWhiteSpace(larpBot.Value.BaseUrl))
++        {
++            await SendViaLarpBotAsync(eventData.PhoneNumber.TrimStart('+'), eventData.Code);
++            return;
++        }
++
+         try
+         {
+             var smsSender = smsSenderFactory.Create(eventData.PhoneNumber);
+@@ -28,4 +34,27 @@ public class AppCodeEventHandler(ISmsSenderFactory smsSenderFactory, ILogger<App
+             logger.LogError(ex, "Send sms failed, data={@Data}", eventData);
+         }
+     }
++
++    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
++
++    private async Task SendViaLarpBotAsync(string phone, string code)
++    {
++        try
++        {
++            using var request = new HttpRequestMessage(HttpMethod.Post, larpBot.Value.BaseUrl!.TrimEnd('/') + "/api/send_code");
++            request.Headers.Add("X-Api-Secret", larpBot.Value.Secret ?? string.Empty);
++            request.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { phone, code }),
++                System.Text.Encoding.UTF8, "application/json");
++            using var response = await Http.SendAsync(request);
++            if (!response.IsSuccessStatusCode)
++            {
++                logger.LogWarning("LarpBot rejected code for {Phone}: {Status} {Body}", phone, response.StatusCode,
++                    await response.Content.ReadAsStringAsync());
++            }
++        }
++        catch (Exception ex)
++        {
++            logger.LogError(ex, "LarpBot code delivery failed for {Phone}", phone);
++        }
++    }
+ }
+diff --git a/source/src/MyTelegram.SmsSender/LarpBotOptions.cs b/source/src/MyTelegram.SmsSender/LarpBotOptions.cs
+new file mode 100644
+index 0000000..286eccb
+--- /dev/null
++++ b/source/src/MyTelegram.SmsSender/LarpBotOptions.cs
+@@ -0,0 +1,8 @@
++namespace MyTelegram.SmsSender;
++
++/// <summary>LarpGram: deliver sign-in codes through the LarpGram auth bot.</summary>
++public class LarpBotOptions
++{
++    public string? BaseUrl { get; set; }
++    public string? Secret { get; set; }
++}
+diff --git a/source/src/MyTelegram.SmsSender/Program.cs b/source/src/MyTelegram.SmsSender/Program.cs
+index 6b02b0a..d8bcbe5 100644
+--- a/source/src/MyTelegram.SmsSender/Program.cs
++++ b/source/src/MyTelegram.SmsSender/Program.cs
+@@ -1,64 +1,65 @@
+-﻿// See https://aka.ms/new-console-template for more information
+-
+-using Microsoft.Extensions.Configuration;
+-using Microsoft.Extensions.Hosting;
+-using MyTelegram.EventBus.RabbitMQ.Extensions;
+-using MyTelegram.EventBus.Redis.Extensions;
+-using MyTelegram.SmsSender;
+-using Serilog;
+-using Serilog.Sinks.SystemConsole.Themes;
+-
+-Log.Logger = new LoggerConfiguration()
+-    .Enrich.FromLogContext()
+-    .WriteTo.Async(c => c.Console(theme: AnsiConsoleTheme.Code))
+-    .WriteTo.Async(c => c.File("Logs/startup-log.txt"))
+-    .CreateLogger();
+-
+-Log.Information("{Info} {Version}", "MyTelegram SMS Sender", typeof(Program).Assembly.GetName().Version);
+-Log.Information("{Description} {Url}", "For more information, please visit", "https://github.com/loyldg/mytelegram");
+-
+-Log.Information("MyTelegram SMS sender starting...");
+-
+-var builder = Host.CreateDefaultBuilder(args);
+-builder.ConfigureAppConfiguration(options =>
+-{
+-    var configFile =
+-        Environment.GetEnvironmentVariable("MYTELEGRAM_CONFIG");
+-    if (!string.IsNullOrEmpty(configFile))
+-    {
+-        if (File.Exists(configFile))
+-        {
+-            options.AddJsonFile(configFile,
+-                false,
+-                true
+-            );
+-        }
+-    }
+-
+-    options.AddEnvironmentVariables();
+-    options.AddCommandLine(args);
+-});
+-
+-builder.UseSerilog((context,
+-    configuration) =>
+-{
+-    configuration.ReadFrom.Configuration(context.Configuration);
+-});
+-
+-builder.ConfigureServices((context,
+-    services) =>
+-{
+-    services.Configure<TwilioSmsOptions>(context.Configuration.GetRequiredSection("TwilioSms"));
+-
+-    services.AddMyTelegramSmsSender();
+-#if USE_REDIS_EVENTBUS
+-    services.AddMyTelegramRedisEventBus(context.Configuration);
+-#else
+-    services.AddMyTelegramRabbitMqEventBus(context.Configuration);
+-#endif
+-});
+-
+-var app = builder.Build();
+-
+-
+-await app.RunAsync();
++﻿// See https://aka.ms/new-console-template for more information
++
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Hosting;
++using MyTelegram.EventBus.RabbitMQ.Extensions;
++using MyTelegram.EventBus.Redis.Extensions;
++using MyTelegram.SmsSender;
++using Serilog;
++using Serilog.Sinks.SystemConsole.Themes;
++
++Log.Logger = new LoggerConfiguration()
++    .Enrich.FromLogContext()
++    .WriteTo.Async(c => c.Console(theme: AnsiConsoleTheme.Code))
++    .WriteTo.Async(c => c.File("Logs/startup-log.txt"))
++    .CreateLogger();
++
++Log.Information("{Info} {Version}", "MyTelegram SMS Sender", typeof(Program).Assembly.GetName().Version);
++Log.Information("{Description} {Url}", "For more information, please visit", "https://github.com/loyldg/mytelegram");
++
++Log.Information("MyTelegram SMS sender starting...");
++
++var builder = Host.CreateDefaultBuilder(args);
++builder.ConfigureAppConfiguration(options =>
++{
++    var configFile =
++        Environment.GetEnvironmentVariable("MYTELEGRAM_CONFIG");
++    if (!string.IsNullOrEmpty(configFile))
++    {
++        if (File.Exists(configFile))
++        {
++            options.AddJsonFile(configFile,
++                false,
++                true
++            );
++        }
++    }
++
++    options.AddEnvironmentVariables();
++    options.AddCommandLine(args);
++});
++
++builder.UseSerilog((context,
++    configuration) =>
++{
++    configuration.ReadFrom.Configuration(context.Configuration);
++});
++
++builder.ConfigureServices((context,
++    services) =>
++{
++    services.Configure<TwilioSmsOptions>(context.Configuration.GetRequiredSection("TwilioSms"));
++    services.Configure<LarpBotOptions>(context.Configuration.GetSection("LarpBot"));
++
++    services.AddMyTelegramSmsSender();
++#if USE_REDIS_EVENTBUS
++    services.AddMyTelegramRedisEventBus(context.Configuration);
++#else
++    services.AddMyTelegramRabbitMqEventBus(context.Configuration);
++#endif
++});
++
++var app = builder.Build();
++
++
++await app.RunAsync();
