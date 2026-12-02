@@ -25,7 +25,7 @@ T = {
         "btn_back": "‹ Назад", "btn_topup": "💳 Пополнить звёзды",
         "my": "❄️ <b>Мои номера</b>\n\n{list}\n\nКод входа приходит в этот чат автоматически.\n\n{disc}",
         "my_empty": "У тебя пока нет номеров.",
-        "how_code": "❓ <b>Как войти</b>\n\n1. Установи LarpGram (Private).\n2. Введи свой номер.\n"
+        "how_code": "❓ <b>Как войти</b>\n\n1. Установи LarpGram.\n2. Введи свой номер.\n"
                     "3. Код придёт сюда, в этот чат.\n4. Введи код в приложении.",
         "btn_how": "❓ Как получить код", "btn_refresh": "🔄 Обновить", "btn_buy_new": "💼 Купить номер",
         "shop": "🛍 <b>Магазин номеров</b>\n\nПлатные номера: <b>+888</b> и <b>+999</b>.\n"
@@ -82,7 +82,7 @@ T = {
         "btn_back": "‹ Back", "btn_topup": "💳 Top up stars",
         "my": "❄️ <b>My numbers</b>\n\n{list}\n\nLogin codes arrive in this chat automatically.\n\n{disc}",
         "my_empty": "You have no numbers yet.",
-        "how_code": "❓ <b>How to sign in</b>\n\n1. Install LarpGram (Private).\n2. Enter your number.\n"
+        "how_code": "❓ <b>How to sign in</b>\n\n1. Install LarpGram.\n2. Enter your number.\n"
                     "3. The code arrives here.\n4. Enter it in the app.",
         "btn_how": "❓ How to get the code", "btn_refresh": "🔄 Refresh", "btn_buy_new": "💼 Buy number",
         "shop": "🛍 <b>Number shop</b>\n\nPaid numbers: <b>+888</b> and <b>+999</b>.\n"

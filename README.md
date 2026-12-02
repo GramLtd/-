@@ -1,4 +1,4 @@
-# LarpGram (Private)
+# LarpGram
 
 Приватный мессенджер на протоколе MTProto + бот авторизации.
 

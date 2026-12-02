@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     referral_bonus: int = 100
     roulette_cost: int = 10
 
-    server_name: str = "LarpGram (Private)"
+    server_name: str = "LarpGram"
     support_username: str = ""
 
 

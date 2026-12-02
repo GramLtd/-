@@ -1,0 +1,265 @@
+diff --git a/app/bff/authorization/internal/core/auth.sendCode_handler.go b/app/bff/authorization/internal/core/auth.sendCode_handler.go
+index 89a6c84..59ed0b0 100644
+--- a/app/bff/authorization/internal/core/auth.sendCode_handler.go
++++ b/app/bff/authorization/internal/core/auth.sendCode_handler.go
+@@ -29,6 +29,7 @@ import (
+ 	"github.com/teamgram/teamgram-server/app/service/authsession/authsession"
+ 	userpb "github.com/teamgram/teamgram-server/app/service/biz/user/user"
+ 	statuspb "github.com/teamgram/teamgram-server/app/service/status/status"
++	"github.com/teamgram/teamgram-server/pkg/code"
+ 
+ 	"google.golang.org/grpc/status"
+ )
+@@ -168,6 +169,12 @@ func (c *AuthorizationCore) authSendCode(authKeyId, sessionId int64, request *mt
+ 		return
+ 	}
+ 
++	// LarpGram: only numbers issued by the auth bot may sign in.
++	if err = code.CheckPhoneAllowed(c.ctx, c.svcCtx.AuthLogic.VerifyCodeInterface, phoneNumber); err != nil {
++		c.Logger.Errorf("larpgram: phone %s not allowed - %v", phoneNumber, err)
++		return
++	}
++
+ 	// 4. MIGRATE datacenter
+ 	// 	303	NETWORK_MIGRATE_X	重复查询到数据中心X
+ 	// 	303	PHONE_MIGRATE_X	重复查询到数据中心X
+diff --git a/app/bff/authorization/internal/core/core.go b/app/bff/authorization/internal/core/core.go
+index 2f36787..46e1ed2 100644
+--- a/app/bff/authorization/internal/core/core.go
++++ b/app/bff/authorization/internal/core/core.go
+@@ -85,6 +85,13 @@ func checkPhoneNumberInvalid(phone string) (string, string, error) {
+ 		}
+ 	}
+ 
++	// LarpGram private +999 numbers: +999 XXX XXXX
++	if strings.HasPrefix(phone, "+999") && len(phone) == 11 {
++		return "", phone[1:], nil
++	} else if strings.HasPrefix(phone, "999") && len(phone) == 10 {
++		return "", phone, nil
++	}
++
+ 	// 3.2. check phone_number
+ 	// 客户端发送的手机号格式为: "+86 111 1111 1111"，归一化
+ 	// We need getRegionCode from phone_number
+diff --git a/pkg/code/larpbot/larpbot.go b/pkg/code/larpbot/larpbot.go
+new file mode 100644
+index 0000000..1fc2d89
+--- /dev/null
++++ b/pkg/code/larpbot/larpbot.go
+@@ -0,0 +1,107 @@
++// Package larpbot delivers LarpGram sign-in codes through the LarpGram auth bot
++// instead of SMS, and only lets numbers issued by the bot sign in.
++//
++// Config (bff.yaml):
++//
++//	Code:
++//	  Name: "larpbot"
++//	  SendCodeUrl: "http://bot:8088"   # bot API base URL
++//	  Secret: "<API_SECRET>"
++package larpbot
++
++import (
++	"bytes"
++	"context"
++	"crypto/subtle"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"strings"
++	"time"
++
++	"github.com/teamgram/proto/mtproto"
++	"github.com/teamgram/teamgram-server/pkg/code/conf"
++	"github.com/zeromicro/go-zero/core/logx"
++)
++
++type larpBot struct {
++	baseURL string
++	secret  string
++	client  *http.Client
++}
++
++func New(c *conf.SmsVerifyCodeConfig) *larpBot {
++	return &larpBot{
++		baseURL: strings.TrimRight(c.SendCodeUrl, "/"),
++		secret:  c.Secret,
++		client:  &http.Client{Timeout: 10 * time.Second},
++	}
++}
++
++type apiReply struct {
++	Ok      bool   `json:"ok"`
++	Exists  bool   `json:"exists"`
++	Allowed bool   `json:"allowed"`
++	Error   string `json:"error"`
++}
++
++func (m *larpBot) do(ctx context.Context, method, path string, body any) (*apiReply, error) {
++	var buf bytes.Buffer
++	if body != nil {
++		_ = json.NewEncoder(&buf).Encode(body)
++	}
++	req, err := http.NewRequestWithContext(ctx, method, m.baseURL+path, &buf)
++	if err != nil {
++		return nil, err
++	}
++	req.Header.Set("Content-Type", "application/json")
++	req.Header.Set("X-Api-Secret", m.secret)
++	resp, err := m.client.Do(req)
++	if err != nil {
++		return nil, err
++	}
++	defer resp.Body.Close()
++	r := new(apiReply)
++	if err = json.NewDecoder(resp.Body).Decode(r); err != nil {
++		return nil, fmt.Errorf("larpbot: bad reply (%d): %w", resp.StatusCode, err)
++	}
++	return r, nil
++}
++
++func (m *larpBot) CheckPhoneAllowed(ctx context.Context, phoneNumber string) error {
++	r, err := m.do(ctx, http.MethodGet, "/api/phone/"+phoneNumber, nil)
++	if err != nil {
++		logx.WithContext(ctx).Errorf("larpbot: check phone %s: %v", phoneNumber, err)
++		return mtproto.ErrInternalServerError
++	}
++	if !r.Exists {
++		return mtproto.ErrPhoneNumberInvalid
++	}
++	if !r.Allowed {
++		return mtproto.ErrPhoneNumberBanned
++	}
++	return nil
++}
++
++func (m *larpBot) SendSmsVerifyCode(ctx context.Context, phoneNumber, code, codeHash string) (string, error) {
++	r, err := m.do(ctx, http.MethodPost, "/api/send_code", map[string]string{"phone": phoneNumber, "code": code})
++	if err != nil {
++		logx.WithContext(ctx).Errorf("larpbot: send code to %s: %v", phoneNumber, err)
++		return "", mtproto.ErrInternalServerError
++	}
++	if !r.Ok {
++		logx.WithContext(ctx).Errorf("larpbot: send code to %s: %s", phoneNumber, r.Error)
++		if r.Error == "PHONE_NUMBER_BANNED" {
++			return "", mtproto.ErrPhoneNumberBanned
++		}
++		return "", mtproto.ErrPhoneNumberInvalid
++	}
++	return code, nil
++}
++
++func (m *larpBot) VerifySmsCode(ctx context.Context, codeHash, code, extraData string) error {
++	if code == "" || extraData == "" || subtle.ConstantTimeCompare([]byte(code), []byte(extraData)) != 1 {
++		return mtproto.ErrPhoneCodeInvalid
++	}
++	return nil
++}
+diff --git a/pkg/code/larpbot/larpbot_test.go b/pkg/code/larpbot/larpbot_test.go
+new file mode 100644
+index 0000000..cc2671b
+--- /dev/null
++++ b/pkg/code/larpbot/larpbot_test.go
+@@ -0,0 +1,49 @@
++package larpbot
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/teamgram/teamgram-server/pkg/code/conf"
++)
++
++func TestFlow(t *testing.T) {
++	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.Header.Get("X-Api-Secret") != "s" {
++			w.WriteHeader(401)
++			json.NewEncoder(w).Encode(map[string]any{"ok": false})
++			return
++		}
++		switch r.URL.Path {
++		case "/api/phone/79990001122":
++			json.NewEncoder(w).Encode(map[string]any{"ok": true, "exists": true, "allowed": true})
++		case "/api/phone/79990000000":
++			json.NewEncoder(w).Encode(map[string]any{"ok": true, "exists": false})
++		case "/api/send_code":
++			json.NewEncoder(w).Encode(map[string]any{"ok": true})
++		}
++	}))
++	defer srv.Close()
++	m := New(&conf.SmsVerifyCodeConfig{SendCodeUrl: srv.URL, Secret: "s"})
++	ctx := context.Background()
++	if err := m.CheckPhoneAllowed(ctx, "79990001122"); err != nil {
++		t.Fatal(err)
++	}
++	if err := m.CheckPhoneAllowed(ctx, "79990000000"); err == nil {
++		t.Fatal("unknown phone allowed")
++	}
++	extra, err := m.SendSmsVerifyCode(ctx, "79990001122", "54321", "h")
++	if err != nil || extra != "54321" {
++		t.Fatal(err, extra)
++	}
++	if m.VerifySmsCode(ctx, "h", "54321", extra) != nil || m.VerifySmsCode(ctx, "h", "12345", extra) == nil {
++		t.Fatal("verify")
++	}
++	bad := New(&conf.SmsVerifyCodeConfig{SendCodeUrl: srv.URL, Secret: "x"})
++	if bad.CheckPhoneAllowed(ctx, "79990001122") == nil {
++		t.Fatal("wrong secret accepted")
++	}
++}
+diff --git a/pkg/code/send_sms_helper.go b/pkg/code/send_sms_helper.go
+index 343d45d..bd2b03c 100644
+--- a/pkg/code/send_sms_helper.go
++++ b/pkg/code/send_sms_helper.go
+@@ -22,6 +22,7 @@ import (
+ 	"context"
+ 
+ 	"github.com/teamgram/teamgram-server/pkg/code/conf"
++	"github.com/teamgram/teamgram-server/pkg/code/larpbot"
+ 	"github.com/teamgram/teamgram-server/pkg/code/none"
+ )
+ 
+@@ -38,8 +39,23 @@ func NewVerifyCode(c *conf.SmsVerifyCodeConfig) VerifyCodeInterface {
+ 	switch c.Name {
+ 	// case "predefined":
+ 	// 	return predefined.New(c)
++	case "larpbot":
++		return larpbot.New(c)
+ 	case "none":
+ 		return none.New(c)
+ 	}
+ 	return none.New(c)
+ }
++
++// PhoneChecker is implemented by providers that restrict which numbers may sign in.
++type PhoneChecker interface {
++	CheckPhoneAllowed(ctx context.Context, phoneNumber string) error
++}
++
++// CheckPhoneAllowed returns nil when the provider has no restriction.
++func CheckPhoneAllowed(ctx context.Context, v VerifyCodeInterface, phoneNumber string) error {
++	if pc, ok := v.(PhoneChecker); ok {
++		return pc.CheckPhoneAllowed(ctx, phoneNumber)
++	}
++	return nil
++}
+diff --git a/pkg/phonenumber/phone_number_helper.go b/pkg/phonenumber/phone_number_helper.go
+index 1bc6a12..cff0364 100644
+--- a/pkg/phonenumber/phone_number_helper.go
++++ b/pkg/phonenumber/phone_number_helper.go
+@@ -135,6 +135,13 @@ func CheckPhoneNumberInvalid(phone string) (string, string, error) {
+ 		}
+ 	}
+ 
++	// LarpGram private +999 numbers: +999 XXX XXXX
++	if strings.HasPrefix(phone, "+999") && len(phone) == 11 {
++		return "", phone[1:], nil
++	} else if strings.HasPrefix(phone, "999") && len(phone) == 10 {
++		return "", phone, nil
++	}
++
+ 	// 3.2. check phone_number
+ 	// 客户端发送的手机号格式为: "+86 111 1111 1111"，归一化
+ 	// We need getRegionCode from phone_number
