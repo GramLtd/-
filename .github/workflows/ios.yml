@@ -41,7 +41,7 @@ jobs:
           fi
           python3 clients/rsa_fingerprint.py server_public.pem
 
-      - name: Get the client source (stable path: it ends up in the binary)
+      - name: Get the client source at a stable path (it ends up in the binary)
         run: |
           sudo mkdir -p /Users/Shared/telegram-ios && sudo chown "$USER" /Users/Shared/telegram-ios
           cd /Users/Shared/telegram-ios
