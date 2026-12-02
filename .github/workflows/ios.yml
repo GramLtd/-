@@ -51,7 +51,7 @@ jobs:
 
       - name: Patch to LarpGram
         run: |
-          python3 -m pip install -q --break-system-packages pillow || python3 -m pip install -q pillow
+          python3 -m pip install -q --break-system-packages pillow cryptography || python3 -m pip install -q pillow cryptography
           python3 clients/ios/patch_ios.py /Users/Shared/telegram-ios --host "$HOST" --pubkey server_public.pem --icon larpgram-icon.jpg
 
       - name: Xcode

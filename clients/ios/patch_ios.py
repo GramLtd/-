@@ -6,6 +6,7 @@
 - display name LarpGram, own icon
 - connects to the LarpGram server by host name with the server's RSA key
 - gift captions are not sent (the MyTelegram session server cannot parse them)
+- refreshes the expired fake provisioning profiles (re-signed with the same fake certificate)
 The IPA is built with Telegram's fake codesigning: re-sign it with your own Apple ID
 (Sideloadly / AltStore / ESign) to install.
 """
@@ -25,6 +26,32 @@ def sub(path: Path, pattern: str, repl: str, flags: int = 0, literal: bool = Fal
         if not n:
             raise SystemExit(f"patch failed: {path}: /{pattern[:60]}/ not found")
     path.write_text(new, encoding="utf-8")
+
+
+def refresh_fake_profiles(src: Path, years: int = 5):
+    """Telegram's fake provisioning profiles expire (rules_apple refuses expired ones):
+    re-sign them, with a later ExpirationDate, using the fake self-signed certificate."""
+    import datetime
+    import plistlib
+    import subprocess
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.serialization import pkcs7, pkcs12
+    fake = src / "build-system/fake-codesigning"
+    key, cert, _ = pkcs12.load_key_and_certificates((fake / "certs/SelfSigned.p12").read_bytes(), b"")
+    until = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None) + datetime.timedelta(days=365 * years)
+    for prof in sorted((fake / "profiles").glob("*.mobileprovision")):
+        der = prof.read_bytes()
+        raw = subprocess.run(["openssl", "cms", "-verify", "-noverify", "-inform", "DER"], input=der,
+                             capture_output=True, check=False).stdout
+        if not raw:  # LibreSSL has no cms: the plist is stored as-is inside the DER blob
+            raw = der[der.index(b"<?xml"):der.index(b"</plist>") + len(b"</plist>")]
+        info = plistlib.loads(raw)
+        info["ExpirationDate"] = until
+        body = plistlib.dumps(info)
+        signed = (pkcs7.PKCS7SignatureBuilder().set_data(body).add_signer(cert, key, hashes.SHA256())
+                  .sign(serialization.Encoding.DER, []))
+        prof.write_bytes(signed)
+    print(f"fake provisioning profiles valid until {until:%Y-%m-%d}")
 
 
 def main():
@@ -51,6 +78,8 @@ def main():
     if n < 2:
         raise SystemExit("patch failed: MTDatacenterAuthMessageService.m keys")
     p.write_text(s)
+
+    refresh_fake_profiles(src)
 
     # name
     sub(src / "Telegram/BUILD", r"(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)", r"\1LarpGram\2")
