@@ -76,7 +76,7 @@ jobs:
             build \
             --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration=release_arm64 \
+            --configuration=release_arm64 --continueOnError \
             --buildNumber=${{ github.run_number }}
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/out/LarpGram.ipa"

@@ -81,6 +81,12 @@ def main():
 
     refresh_fake_profiles(src)
 
+    # GitHub's macOS runners ship an older Xcode than the fork asks for: drop the one
+    # iOS 27.1-only call (an optional layout hint) so the app builds with that SDK too
+    sub(src / "submodules/Display/Source/WindowContent.swift",
+        "return self.eventView.reservedRegions(kind: .division).first(where: \\.isActive)?.frame",
+        "return nil // LarpGram: needs the iOS 27.1 SDK", literal=True)
+
     # name
     sub(src / "Telegram/BUILD", r"(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)", r"\1LarpGram\2")
 
