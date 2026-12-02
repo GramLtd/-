@@ -1,0 +1,100 @@
+name: LarpGram Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: "Server host name or IP"
+        default: "larpgram.duckdns.org"
+        required: true
+      public_key:
+        description: "Server public key printed by install.sh (empty = clients/server_public.pem)"
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  FORK: https://github.com/loyldg/mytelegram-android
+  FORK_REF: 29ad659a65f8c4cb0749885a65855367ac28b94a   # branch layer232, matches the server
+  NDK: 27.2.12479018
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Server key
+        env:
+          KEY: ${{ inputs.public_key }}
+        run: |
+          if [ -n "$KEY" ]; then
+            body=$(printf '%s' "$KEY" | sed 's/-----[A-Z ]*-----//g' | tr -d ' \r\n')
+            { echo "-----BEGIN RSA PUBLIC KEY-----"; echo "$body" | fold -w 64; echo "-----END RSA PUBLIC KEY-----"; } > server_public.pem
+          else
+            cp clients/server_public.pem server_public.pem
+          fi
+          python3 clients/rsa_fingerprint.py server_public.pem
+
+      - name: Get the client source
+        run: |
+          git init -q tg && cd tg
+          git remote add origin "$FORK"
+          git fetch -q --depth 1 origin "$FORK_REF"
+          git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android NDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Patch to LarpGram
+        run: |
+          pip install -q pillow
+          python3 clients/android/patch_android.py tg --host "${{ inputs.host }}" --pubkey server_public.pem --icon larpgram-icon.jpg
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > tg/TMessagesProj/config/release.keystore
+            sed -i -E "s/^RELEASE_KEY_PASSWORD=.*/RELEASE_KEY_PASSWORD=$KS_PASS/; s/^RELEASE_STORE_PASSWORD=.*/RELEASE_STORE_PASSWORD=$KS_PASS/; s/^RELEASE_KEY_ALIAS=.*/RELEASE_KEY_ALIAS=larpgram/" tg/gradle.properties
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not set, signing with the public test key from the fork"
+          fi
+
+      - name: Build
+        working-directory: tg
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "ndk.dir=$ANDROID_HOME/ndk/$NDK" >> local.properties
+          ./gradlew --no-daemon -Dorg.gradle.jvmargs=-Xmx6g :TMessagesProj_App:assembleAfatRelease
+          mkdir -p ../out && find TMessagesProj_App/build/outputs/apk -name '*.apk' -exec cp {} ../out/LarpGram.apk \;
+          ls -la ../out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LarpGram-android
+          path: out/LarpGram.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-${{ github.run_number }}"
+          gh release create "$tag" out/LarpGram.apk --target "${{ github.sha }}" \
+            --title "LarpGram Android #${{ github.run_number }}" \
+            --notes "Server: ${{ inputs.host }}. Install the APK on Android (allow installs from unknown sources)."
