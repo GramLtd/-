@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 import aiohttp
-from telethon import TelegramClient, functions, types
+from telethon import TelegramClient, connection, errors, functions, types
 from telethon.crypto import rsa
 from telethon.sessions import StringSession
 
@@ -42,7 +42,8 @@ async def main(a):
         host, port = a.server.split(":")
         session = StringSession()
         session.set_dc(1, host, int(port))
-        client = TelegramClient(session, 4, "014b35b6184100b085b0d0572f9b5103", timeout=20)
+        client = TelegramClient(session, 4, "014b35b6184100b085b0d0572f9b5103", timeout=20,
+                            connection=connection.ConnectionTcpObfuscated)
         await client.connect()
         sent = await client.send_code_request(phone)
         code = None
@@ -54,9 +55,11 @@ async def main(a):
             await asyncio.sleep(0.5)
         if not code:
             raise SystemExit("no sign-in code received from the bot")
-        me = await client.sign_in(phone, code, phone_code_hash=sent.phone_code_hash)
-        if not getattr(me, "id", None):
-            me = (await client(functions.auth.SignUpRequest(phone, sent.phone_code_hash, "LarpGram", ""))).user
+        try:
+            me = await client.sign_in(phone, code, phone_code_hash=sent.phone_code_hash)
+        except errors.PhoneNumberUnoccupiedError:
+            me = (await client(functions.auth.SignUpRequest(
+                phone, sent.phone_code_hash, "LarpGram", "", no_joined_notifications=True))).user
         print("signed in as service account", me.id)
 
         root = Path(a.stickers)

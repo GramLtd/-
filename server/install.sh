@@ -161,6 +161,11 @@ if [ -z "${LARPGRAM_NO_BUILD:-}" ]; then
   "${COMPOSE[@]}" build
 fi
 say "Starting"
+# MyTelegram containers run as the non-root "app" user (uid 1654): give it its data folders
+for d in data-seeder gateway auth session file/uploads command-server query-server sms-sender; do
+  mkdir -p "$COMPOSE_DIR/data/mytelegram/$d"
+done
+chown -R 1654:1654 "$COMPOSE_DIR/data/mytelegram"
 "${COMPOSE[@]}" up -d --no-build
 
 say "Waiting for the auth bot API"
@@ -176,13 +181,16 @@ VENV="$LARPGRAM_DIR/.venv"
 "$VENV/bin/pip" install -q --upgrade pip
 "$VENV/bin/pip" install -q "lottie==0.7.2" "telethon==1.46.0" "aiohttp>=3.9"
 "$VENV/bin/python" server/gifts/make_stickers.py "$LARPGRAM_DIR/.gifts-build"
+SEEDED=
 for attempt in 1 2 3 4 5 6; do
   if "$VENV/bin/python" server/gifts/seed_gifts.py --server 127.0.0.1:20443 --bot http://127.0.0.1:8088 \
        --secret "$API_SECRET" --pubkey keys/server_public.pem --stickers "$LARPGRAM_DIR/.gifts-build"; then
-    break
+    SEEDED=1; break
   fi
   echo "server not ready yet, retry $attempt/6 in 20s"; sleep 20
 done
+
+[ -n "$SEEDED" ] || die "Gift upload failed. The server runs, re-run this script later to retry: bash $0"
 
 # ---------------------------------------------------------------- done
 say "LarpGram is running"

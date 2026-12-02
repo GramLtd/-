@@ -1,9 +1,9 @@
 diff --git a/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
 new file mode 100644
-index 0000000..d8522c2
+index 0000000..eb012b2
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,67 @@
 +using System.Text.Json.Nodes;
 +using MyTelegram.Messenger.Services.LarpGram;
 +
@@ -39,6 +39,7 @@ index 0000000..d8522c2
 +                ConvertStars = gift["type"]!["convert_stars"]!.GetValue<long>(),
 +                CanUpgrade = gift["type"]!["upgrade_stars"]!.GetValue<long>() > 0,
 +                UpgradeStars = gift["prepaid_upgrade"]!.GetValue<bool>() ? gift["type"]!["upgrade_stars"]!.GetValue<long>() : null,
++                Peer = new TPeerUser { UserId = e.ToUserId },
 +                SavedId = e.GiftId,
 +            },
 +            _ => new TMessageActionStarGiftUnique
@@ -47,6 +48,8 @@ index 0000000..d8522c2
 +                Upgrade = e.Kind == "upgrade",
 +                Transferred = e.Kind == "transfer",
 +                FromId = new TPeerUser { UserId = e.FromUserId },
++                // owner: the upgrader posts "upgrade" into the chat with the original giver
++                Peer = new TPeerUser { UserId = e.Kind == "upgrade" ? e.FromUserId : e.ToUserId },
 +                SavedId = e.GiftId,
 +            }
 +        };
@@ -188,6 +191,126 @@ index d2eb050..e30da59 100644
 +        services.AddEventHandlers();
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs b/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
+index d6c1a3e..154a7e8 100644
+--- a/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
++++ b/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
+@@ -1,54 +1,61 @@
+-﻿using EventFlow.Core.Caching;
+-using EventFlow.MongoDB.Extensions;
+-using MyTelegram.Caching.Redis;
+-using MyTelegram.Converters.Extensions;
+-using MyTelegram.Messenger.NativeAot;
+-using MyTelegram.QueryHandlers.MongoDB;
+-using MyTelegram.ReadModel.MongoDB;
+-using MyTelegram.ReadModel.ReadModelLocators;
+-using MyTelegram.Services.NativeAot;
+-using ChannelFullReadModel = MyTelegram.ReadModel.MongoDB.ChannelFullReadModel;
+-using ChannelReadModel = MyTelegram.ReadModel.MongoDB.ChannelReadModel;
+-using PhotoReadModel = MyTelegram.ReadModel.MongoDB.PhotoReadModel;
+-using PtsForAuthKeyIdReadModel = MyTelegram.ReadModel.MongoDB.PtsForAuthKeyIdReadModel;
+-using PtsReadModel = MyTelegram.ReadModel.MongoDB.PtsReadModel;
+-using UserReadModel = MyTelegram.ReadModel.MongoDB.UserReadModel;
+-
+-namespace MyTelegram.Messenger.Extensions;
+-
+-public static class MyTelegramMessengerServerExtensions
+-{
+-    public static IServiceCollection AddMyTelegramMessengerServices(this IServiceCollection services)
+-    {
+-        services.RegisterMongoDbSerializer();
+-        services.RegisterServices();
+-        services.AddMyTelegramHandlerServices();
+-        services.AddMyEventFlow();
+-        services.AddMyTelegramConverters();
+-
+-        services.AddTransient<IChatInviteLinkHelper, ChatInviteLinkHelper>();
+-        services.AddSingleton(typeof(IDomainEventCacheHelper<>), typeof(DomainEventCacheHelper<>));
+-        //services.AddSingleton(typeof(IReadModelCacheHelper<>), typeof(ReadModelCacheHelper<>));
+-        services.AddSingleton(typeof(IInMemoryRepository<,>), typeof(InMemoryRepository<,>));
+-
+-        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IUserReadModel, UserReadModel, IUserReadModelLocator>>();
+-        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IChannelReadModel, ChannelReadModel, IChannelReadModelLocator>>();
+-        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPhotoReadModel, PhotoReadModel>>();
+-        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IChannelFullReadModel, ChannelFullReadModel, IChannelFullReadModelLocator>>();
+-        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPtsReadModel, PtsReadModel>>();
+-        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPtsForAuthKeyIdReadModel, PtsForAuthKeyIdReadModel>>();
+-
+-        services.AddCacheJsonSerializer(jsonOptions =>
+-        {
+-            jsonOptions.TypeInfoResolverChain.Add(MyJsonSerializeContext.Default);
+-            jsonOptions.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
+-        });
+-
+-        services.AddSystemTextJson(options =>
+-        {
+-            options.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
+-        });
+-
+-        return services;
+-    }
++﻿using EventFlow.Core.Caching;
++using EventFlow.MongoDB.Extensions;
++using MyTelegram.Caching.Redis;
++using MyTelegram.Converters.Extensions;
++using MyTelegram.Messenger.NativeAot;
++using MyTelegram.QueryHandlers.MongoDB;
++using MyTelegram.ReadModel.MongoDB;
++using MyTelegram.ReadModel.ReadModelLocators;
++using MyTelegram.Services.NativeAot;
++using ChannelFullReadModel = MyTelegram.ReadModel.MongoDB.ChannelFullReadModel;
++using ChannelReadModel = MyTelegram.ReadModel.MongoDB.ChannelReadModel;
++using PhotoReadModel = MyTelegram.ReadModel.MongoDB.PhotoReadModel;
++using PtsForAuthKeyIdReadModel = MyTelegram.ReadModel.MongoDB.PtsForAuthKeyIdReadModel;
++using PtsReadModel = MyTelegram.ReadModel.MongoDB.PtsReadModel;
++using UserReadModel = MyTelegram.ReadModel.MongoDB.UserReadModel;
++
++namespace MyTelegram.Messenger.Extensions;
++
++public static class MyTelegramMessengerServerExtensions
++{
++    public static IServiceCollection AddMyTelegramMessengerServices(this IServiceCollection services)
++    {
++        services.RegisterMongoDbSerializer();
++        services.RegisterServices();
++        services.AddMyTelegramHandlerServices();
++        services.AddMyEventFlow();
++        services.AddMyTelegramConverters();
++        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddTransient(
++            services, typeof(MyTelegram.Services.TLObjectConverters.IRequestConverter<,>),
++            typeof(MyTelegram.Messenger.Services.LarpGram.MissingRequestConverter<,>));
++        services.AddTransient<MyTelegram.EventFlow.ReadStores.IQueryOnlyReadModelStore<MyTelegram.ReadModel.MongoDB.DocumentReadModel>,
++            MyTelegram.EventFlow.MongoDB.ReadStores.MongoDbQueryOnlyReadModelStore<MyTelegram.ReadModel.MongoDB.DocumentReadModel>>();
++        services.AddTransient<global::EventFlow.Queries.IQueryHandler<MyTelegram.Queries.GetDocumentByIdQuery, IDocumentReadModel?>,
++            MyTelegram.Messenger.Services.LarpGram.LarpDocumentQueryHandler>();
++
++        services.AddTransient<IChatInviteLinkHelper, ChatInviteLinkHelper>();
++        services.AddSingleton(typeof(IDomainEventCacheHelper<>), typeof(DomainEventCacheHelper<>));
++        //services.AddSingleton(typeof(IReadModelCacheHelper<>), typeof(ReadModelCacheHelper<>));
++        services.AddSingleton(typeof(IInMemoryRepository<,>), typeof(InMemoryRepository<,>));
++
++        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IUserReadModel, UserReadModel, IUserReadModelLocator>>();
++        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IChannelReadModel, ChannelReadModel, IChannelReadModelLocator>>();
++        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPhotoReadModel, PhotoReadModel>>();
++        services.AddTransient<ICachedReadModelManager, MultipleAggregateCachedReadModelManager<IChannelFullReadModel, ChannelFullReadModel, IChannelFullReadModelLocator>>();
++        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPtsReadModel, PtsReadModel>>();
++        services.AddTransient<ICachedReadModelManager, SingleAggregateCachedReadModelManager<IPtsForAuthKeyIdReadModel, PtsForAuthKeyIdReadModel>>();
++
++        services.AddCacheJsonSerializer(jsonOptions =>
++        {
++            jsonOptions.TypeInfoResolverChain.Add(MyJsonSerializeContext.Default);
++            jsonOptions.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
++        });
++
++        services.AddSystemTextJson(options =>
++        {
++            options.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
++        });
++
++        return services;
++    }
+ }
+\ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
 index a28e271..0bb85a1 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
@@ -777,10 +900,10 @@ index 6a57e71..183cfcb 100644
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
-index d35be25..731863e 100644
+index d35be25..07bb8c7 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
 +++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftsHandler.cs
-@@ -1,23 +1,64 @@
+@@ -1,23 +1,65 @@
 -using MyTelegram.Schema.Payments;
 -
 -namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -829,6 +952,7 @@ index d35be25..731863e 100644
 +    protected override async Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedStarGifts obj)
 +    {
 +        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
++        if (peer.PeerType == PeerType.Self) peer = new Peer(PeerType.User, input.UserId);
 +        if (!bot.Enabled || peer.PeerType != PeerType.User)
 +        {
 +            return new TSavedStarGifts { Chats = [], Gifts = [], Users = [] };
@@ -1197,10 +1321,10 @@ index 5ca0635..abfeb3f 100644
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
-index c825068..54a6678 100644
+index c825068..e8e63a0 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
 +++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
-@@ -1,41 +1,83 @@
+@@ -1,41 +1,84 @@
 -namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 -/// <summary>
 -/// Make a payment using <a href="https://corefork.telegram.org/api/stars#using-stars">Telegram Stars, see here »</a> for more info.
@@ -1296,6 +1420,7 @@ index c825068..54a6678 100644
 +            case TInputInvoiceStarGift g:
 +            {
 +                var peer = peerHelper.GetPeer(g.Peer, input.UserId);
++                if (peer.PeerType == PeerType.Self) peer = new Peer(PeerType.User, input.UserId);
 +                if (peer.PeerType != PeerType.User)
 +                {
 +                    RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
@@ -1327,10 +1452,10 @@ index c825068..54a6678 100644
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
-index 1ff3240..40345bb 100644
+index 1ff3240..e1cf18f 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
 +++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
-@@ -1,28 +1,46 @@
+@@ -1,28 +1,47 @@
 -namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 -/// <summary>
 -/// Transfer a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a> to another user or channel: can only be used if transfer is free (i.e. <a href="https://corefork.telegram.org/constructor/messageActionStarGiftUnique">messageActionStarGiftUnique</a>.<code>transfer_stars</code> is not set); see <a href="https://corefork.telegram.org/api/gifts#transferring-collectible-gifts">here »</a> for more info on the full flow (including the different flow to use in case the transfer isn't free).
@@ -1391,6 +1516,7 @@ index 1ff3240..40345bb 100644
 +    {
 +        var giftId = await gifts.ResolveGiftIdAsync(input.UserId, obj.Stargift);
 +        var to = peerHelper.GetPeer(obj.ToId, input.UserId);
++        if (to.PeerType == PeerType.Self) to = new Peer(PeerType.User, input.UserId);
 +        if (to.PeerType != PeerType.User)
 +        {
 +            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
@@ -1745,6 +1871,31 @@ index 0000000..a2a5c37
 +    public static bool Ok(this JsonObject o) => o["ok"]?.GetValue<bool>() == true;
 +    public static string Err(this JsonObject o) => o["error"]?.GetValue<string>() ?? "UNKNOWN";
 +}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpDocumentQueryHandler.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpDocumentQueryHandler.cs
+new file mode 100644
+index 0000000..97d3660
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpDocumentQueryHandler.cs
+@@ -0,0 +1,19 @@
++using global::EventFlow.Queries;
++using MyTelegram.EventFlow.ReadStores;
++using MyTelegram.Queries;
++using MongoDocumentReadModel = MyTelegram.ReadModel.MongoDB.DocumentReadModel;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// LarpGram: documents are written by the (closed-source) file server; the open-source
++/// messenger has no handler to read them back, which gift stickers need.
++/// </summary>
++public sealed class LarpDocumentQueryHandler(IQueryOnlyReadModelStore<MongoDocumentReadModel> store)
++    : IQueryHandler<GetDocumentByIdQuery, IDocumentReadModel?>
++{
++    public async Task<IDocumentReadModel?> ExecuteQueryAsync(GetDocumentByIdQuery query, CancellationToken cancellationToken)
++    {
++        return await store.FirstOrDefaultAsync(p => p.DocumentId == query.Id, cancellationToken);
++    }
++}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs
 new file mode 100644
 index 0000000..eaba660
@@ -1779,7 +1930,7 @@ index 0000000..eaba660
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
 new file mode 100644
-index 0000000..41406d2
+index 0000000..34716c8
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
 @@ -0,0 +1,22 @@
@@ -1800,17 +1951,17 @@ index 0000000..41406d2
 +    public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);
 +
 +    public void Serialize(IBufferWriter<byte> writer, LarpGiftMessageEvent data) =>
-+        writer.Write(JsonSerializer.SerializeToUtf8Bytes(data, LarpJson.Options));
++        BuffersExtensions.Write(writer, JsonSerializer.SerializeToUtf8Bytes(data, LarpJson.Options).AsSpan());
 +
 +    public LarpGiftMessageEvent Deserialize(ReadOnlyMemory<byte> buffer) =>
 +        JsonSerializer.Deserialize<LarpGiftMessageEvent>(buffer.Span, LarpJson.Options)!;
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
 new file mode 100644
-index 0000000..f8f6935
+index 0000000..f28cd66
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,252 @@
 +using System.Text.Json.Nodes;
 +using MyTelegram.Schema.Payments;
 +
@@ -2028,6 +2179,10 @@ index 0000000..f8f6935
 +
 +                return savedId!.Value;
 +            }
++            case TInputSavedStarGiftChat chat:
++                // Gift service messages carry peer = gift owner + saved_id = LarpGram gift id
++                // (the bot checks ownership on every state change).
++                return chat.SavedId;
 +            case TInputSavedStarGiftSlug slug:
 +            {
 +                var r = await bot.GetAsync($"api/gifts/slug/{Uri.EscapeDataString(slug.Slug)}");
@@ -2057,6 +2212,68 @@ index 0000000..f8f6935
 +        }
 +
 +        return list;
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/MissingRequestConverter.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/MissingRequestConverter.cs
+new file mode 100644
+index 0000000..25d32fd
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/MissingRequestConverter.cs
+@@ -0,0 +1,14 @@
++using MyTelegram.Services.TLObjectConverters;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// LarpGram: the open-source build ships some old-layer handlers without their request
++/// converters, which makes the query server fail at startup. Clients on the current layer
++/// never hit these; old-layer requests get a clear error instead of crashing the server.
++/// </summary>
++public sealed class MissingRequestConverter<TOld, TNew> : IRequestConverter<TOld, TNew>
++{
++    public TNew ToLatestLayerData(IRequestInput request, TOld data) =>
++        throw new NotSupportedException($"{typeof(TOld).FullName} is not supported, update the app");
++}
+diff --git a/source/src/MyTelegram.Schema/Entities/TMessageEntityTonAddress.cs b/source/src/MyTelegram.Schema/Entities/TMessageEntityTonAddress.cs
+new file mode 100644
+index 0000000..6d705a5
+--- /dev/null
++++ b/source/src/MyTelegram.Schema/Entities/TMessageEntityTonAddress.cs
+@@ -0,0 +1,36 @@
++﻿// <auto-generated />
++
++namespace MyTelegram.Schema;
++
++/// <summary>
++/// LarpGram: message entity for a TON address (missing from the open-source schema).
++/// <para>See <a href="https://corefork.telegram.org/constructor/messageEntityTonAddress" /></para>
++/// </summary>
++[TlObject(0xfdabbfcd)]
++public sealed partial class TMessageEntityTonAddress : IMessageEntity
++{
++    public uint ConstructorId => 0xfdabbfcd;
++    /// <summary>
++    /// Offset of message entity within message (in <a href="https://corefork.telegram.org/api/entities#entity-length">UTF-16 code units</a>)
++    /// </summary>
++    public int Offset { get; set; }
++
++    /// <summary>
++    /// Length of message entity within message (in <a href="https://corefork.telegram.org/api/entities#entity-length">UTF-16 code units</a>)
++    /// </summary>
++    public int Length { get; set; }
++
++
++    public void Serialize(IBufferWriter<byte> writer)
++    {
++        writer.Write(ConstructorId);
++        writer.Write(Offset);
++        writer.Write(Length);
++    }
++
++    public void Deserialize(ref ReadOnlyMemory<byte> buffer)
++    {
++        Offset = buffer.ReadInt32();
++        Length = buffer.ReadInt32();
 +    }
 +}
 diff --git a/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs b/source/src/MyTelegram.SmsSender/EventHandlers/AppCodeEventHandler.cs

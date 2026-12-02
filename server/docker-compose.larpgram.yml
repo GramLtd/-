@@ -60,6 +60,14 @@ services:
       App__Servers__5__Ipv6: "False"
     logging: *logging
   session-server:
+    environment:
+      # LarpGram gift payments are handled by the patched command server
+      App__CommandServerObjectIds__0: "924093883"   # payments.getPaymentForm
+      App__CommandServerObjectIds__1: "2040056084"   # payments.sendStarsForm
+      App__CommandServerObjectIds__2: "2933318901"   # payments.upgradeStarGift
+      App__CommandServerObjectIds__3: "2132285290"   # payments.transferStarGift
+      App__CommandServerObjectIds__4: "707422588"   # payments.saveStarGift
+      App__CommandServerObjectIds__5: "1958676331"   # payments.convertStarGift
     logging: *logging
   file-server:
     logging: *logging
