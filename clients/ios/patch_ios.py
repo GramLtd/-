@@ -86,6 +86,11 @@ def main():
     sub(src / "submodules/Display/Source/WindowContent.swift",
         "return self.eventView.reservedRegions(kind: .division).first(where: \\.isActive)?.frame",
         "return nil // LarpGram: needs the iOS 27.1 SDK", literal=True)
+    # the Swift 6.3 compiler of that Xcode crashes in its SIL ownership verifier on these modules
+    for module in ("submodules/TelegramUI/Components/ShareScreen",):
+        sub(src / module / "BUILD", '    copts = [\n        "-warnings-as-errors",\n    ],',
+            '    copts = [\n        "-warnings-as-errors",\n        "-Xfrontend", "-disable-sil-ownership-verifier",\n    ],',
+            literal=True)
 
     # name
     sub(src / "Telegram/BUILD", r"(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)", r"\1LarpGram\2")
