@@ -79,7 +79,9 @@ jobs:
             --configuration=release_arm64 --continueOnError \
             --buildNumber=${{ github.run_number }}
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/out/LarpGram.ipa"
+          ipa=$(ls bazel-bin/Telegram/Telegram.ipa bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa 2>/dev/null | head -1)
+          [ -n "$ipa" ] || ipa=$(find -L bazel-out -name Telegram.ipa -path '*/bin/Telegram/*' | head -1)
+          cp -L "$ipa" "$GITHUB_WORKSPACE/out/LarpGram.ipa"
           ls -la "$GITHUB_WORKSPACE/out"
 
       - uses: actions/upload-artifact@v4
