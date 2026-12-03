@@ -101,6 +101,15 @@ def main():
             '    copts = [\n        "-warnings-as-errors",\n        "-Xfrontend", "-disable-sil-ownership-verifier",\n    ],',
             literal=True)
 
+    # Settings: always show "My TON" (internal LarpGram balance), even at 0
+    sub(src / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift",
+        "    if let tonState = data.tonState {\n        if abs(tonState.balance.value) > 0 {",
+        "    if let tonState = data.tonState {\n        if true { // LarpGram",
+        literal=True)
+    sub(src / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift",
+        "        if !isPremiumDisabled || abs(starsState.balance.value) > 0 {",
+        "        if true { // LarpGram", literal=True)
+
     # name
     sub(src / "Telegram/BUILD", r"(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)", r"\1LarpGram\2")
 

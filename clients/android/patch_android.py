@@ -142,6 +142,14 @@ def patch_features(src: Path):
         "            inputInvoice.flags |= 2;", literal=True)
 
 
+def patch_wallet_rows(src: Path):
+    # Settings: always show "My Stars" and "My TON" (internal LarpGram balances), even at 0
+    sub(src / "TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java",
+        "if (ApplicationLoader.isBetaBuild() || ApplicationLoader.isStandaloneBuild() || ApplicationLoader.isHuaweiStoreBuild() || (StarsController.getInstance(currentAccount, true).balanceAvailable()",
+        "if (true || ApplicationLoader.isBetaBuild() || ApplicationLoader.isStandaloneBuild() || ApplicationLoader.isHuaweiStoreBuild() || (StarsController.getInstance(currentAccount, true).balanceAvailable()",
+        literal=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src", type=Path)
@@ -157,6 +165,7 @@ def main():
     patch_server(a.src, a.host, pem)
     patch_branding(a.src, a.icon)
     patch_features(a.src)
+    patch_wallet_rows(a.src)
     print(f"patched for {a.host}, key fingerprint {hex(fingerprint(pem))}")
 
 
