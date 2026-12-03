@@ -10,7 +10,7 @@ from aiohttp import web
 from .config import settings
 from .db import Number, Session, User
 from .i18n import t
-from . import gifts
+from . import gifts, market
 from .db import GiftAttr, GiftType
 from .numbers import digits, fmt
 
@@ -231,6 +231,19 @@ async def gifts_admin_attr(request, d):
         return {"id": a.id}
 
 
+async def market_jobs(request: web.Request):
+    return web.json_response({"ok": True, "jobs": await market.jobs()})
+
+
+async def market_job_done(request: web.Request):
+    d = await request.json()
+    lot = await market.job_done(d.get("kind", ""), int(d["id"]), bool(d.get("ok")), d.get("error"))
+    if lot:
+        from .handlers.market import notify_job
+        await notify_job(request.app["bot"], lot)
+    return web.json_response({"ok": True})
+
+
 async def ensure_system_number() -> str:
     """Create (once) the service account number used to upload gift stickers."""
     async with Session() as s:
@@ -281,6 +294,8 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_get("/api/gifts/collectibles/{owner_id}", gifts_collectibles)
     app.router.add_post("/api/emoji_status", emoji_status_set)
     app.router.add_get("/api/emoji_status/all", emoji_status_all)
+    app.router.add_get("/api/market/jobs", market_jobs)
+    app.router.add_post("/api/market/job", market_job_done)
     app.router.add_post("/api/gifts/admin/type", gifts_admin_type)
     app.router.add_post("/api/gifts/admin/attr", gifts_admin_attr)
     app.router.add_post("/api/admin/system_number", admin_system_number)

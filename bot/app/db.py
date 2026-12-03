@@ -155,3 +155,33 @@ class EmojiStatus(Base):
     document_id: Mapped[int | None] = mapped_column(BigInteger)
     gift_id: Mapped[int | None] = mapped_column(Integer)                 # worn NFT (user_gifts.id)
     until: Mapped[int | None] = mapped_column(Integer)
+
+
+class MarketLot(Base):
+    """Internal market for LarpGram numbers and @usernames (paid in internal stars).
+    status: checking (server verifies a username) | active | transferring (server moves a username)
+            | sold | cancelled | rejected"""
+    __tablename__ = "market_lots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(10))                  # number | username
+    item: Mapped[str] = mapped_column(String(40), index=True)      # phone digits / username (as typed)
+    seller_id: Mapped[int] = mapped_column(BigInteger, index=True)  # Telegram id
+    seller_phone: Mapped[str | None] = mapped_column(String(20))   # account holding the username
+    stars: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    buyer_id: Mapped[int | None] = mapped_column(BigInteger)
+    buyer_phone: Mapped[str | None] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[int | None] = mapped_column(Integer)
+
+
+class ServerJob(Base):
+    """Work for the LarpGram server that the bot cannot do itself (e.g. sign a sold number's
+    old owner out of the account)."""
+    __tablename__ = "server_jobs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16))                  # logout
+    phone: Mapped[str] = mapped_column(String(20))
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[int] = mapped_column(Integer)

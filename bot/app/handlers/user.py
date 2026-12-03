@@ -75,7 +75,8 @@ async def cb_my(c: CallbackQuery, user: User):
     text = t(user.lang, "my", list="\n".join(lines) or t(user.lang, "my_empty"))
     L = user.lang
     await show(c, text, K.kb([
-        [B(text=t(L, "btn_buy_new"), callback_data="shop")],
+        [B(text=t(L, "btn_buy_new"), callback_data="shop"),
+         B(text="🏪 " + ("Продать" if L != "en" else "Sell"), callback_data="mkt:sn")],
         [B(text=t(L, "btn_how"), callback_data="how")],
         [B(text=t(L, "btn_refresh"), callback_data="my")],
         K.back(L),

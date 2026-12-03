@@ -143,10 +143,10 @@ index 0000000..f0727eb
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
-index d2eb050..4d469fa 100644
+index d2eb050..ee192d9 100644
 --- a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
 +++ b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
-@@ -1,57 +1,59 @@
+@@ -1,57 +1,60 @@
 -﻿using EventFlow.Core.Caching;
 -using EventFlow.MongoDB.Extensions;
 -using MyTelegram.EventBus.Extensions;
@@ -228,6 +228,7 @@ index d2eb050..4d469fa 100644
 +        services.AddSubscription<RpcMessageHasSentEvent, PtsEventHandler>();
 +        services.AddSubscription<AcksDataReceivedEvent, PtsEventHandler>();
 +        services.AddHostedService<MyTelegram.Messenger.CommandServer.LarpGram.LarpBrandingService>();
++        services.AddHostedService<MyTelegram.Messenger.CommandServer.LarpGram.LarpMarketService>();
 +        services.AddSubscription<MyTelegram.Messenger.Services.LarpGram.LarpGiftMessageEvent, LarpGiftMessageEventHandler>();
 +
 +    }
@@ -329,6 +330,206 @@ index 0000000..e867d79
 +        catch (Exception ex) when (!token.IsCancellationRequested)
 +        {
 +            logger.LogWarning("LarpGram: service account {UserId} not updated ({Reason})", userId, ex.Message);
++        }
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpMarketService.cs b/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpMarketService.cs
+new file mode 100644
+index 0000000..210897b
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpMarketService.cs
+@@ -0,0 +1,194 @@
++using System.Text.Json.Nodes;
++using Microsoft.Extensions.Hosting;
++using MyTelegram.Domain.Aggregates.Device;
++using MyTelegram.Messenger.Services.LarpGram;
++using EventFlow.Queries;
++using MyTelegram.Domain.Aggregates.UserName;
++using MyTelegram.Queries;
++using MyTelegram.ReadModel.Interfaces;
++
++namespace MyTelegram.Messenger.CommandServer.LarpGram;
++
++/// <summary>
++/// LarpGram market (numbers and @usernames are sold in the auth bot). The bot cannot touch
++/// server state, so this service polls it for work:
++///  check    - is the username set on the seller's account? (before the lot goes on sale)
++///  transfer - move the username from the seller's account to the buyer's (after payment)
++///  logout   - a number was sold: sign the old owner out of the account on it
++/// </summary>
++public sealed class LarpMarketService(IServiceProvider services, ILarpBotClient bot, ILogger<LarpMarketService> logger)
++    : BackgroundService
++{
++    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
++    {
++        if (!bot.Enabled)
++        {
++            return;
++        }
++
++        await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
++        while (!stoppingToken.IsCancellationRequested)
++        {
++            try
++            {
++                var r = await bot.GetAsync("api/market/jobs");
++                foreach (var j in r["jobs"]?.AsArray() ?? [])
++                {
++                    await RunJobAsync(j!.AsObject(), stoppingToken);
++                }
++            }
++            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
++            {
++                logger.LogWarning("LarpGram market: {Reason}", ex.Message);
++            }
++
++            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
++        }
++    }
++
++    private static string Digits(string? phone) => new((phone ?? "").Where(char.IsDigit).ToArray());
++
++    private async Task RunJobAsync(JsonObject job, CancellationToken token)
++    {
++        var kind = job["kind"]!.GetValue<string>();
++        var id = job["id"]!.GetValue<long>();
++        string? error = null;
++        try
++        {
++            using var scope = services.CreateScope();
++            var sp = scope.ServiceProvider;
++            switch (kind)
++            {
++                case "check":
++                    error = await CheckOwnerAsync(sp, job["username"]!.GetValue<string>(), job["seller_phone"]?.GetValue<string>());
++                    break;
++                case "transfer":
++                    error = await TransferAsync(sp, job, token);
++                    break;
++                case "logout":
++                    await LogoutAsync(sp, job["phone"]!.GetValue<string>());
++                    break;
++                default:
++                    return;
++            }
++        }
++        catch (Exception ex)
++        {
++            logger.LogWarning(ex, "LarpGram market job {Kind} {Id} failed", kind, id);
++            error = "SERVER_ERROR";
++        }
++
++        logger.LogInformation("LarpGram market job {Kind} {Id}: {Result}", kind, id, error ?? "ok");
++        await bot.PostAsync("api/market/job", new { kind, id, ok = error == null, error });
++    }
++
++    private static async Task<(long UserId, string? UserName)?> OwnerOfAsync(IServiceProvider sp, string username)
++    {
++        var q = sp.GetRequiredService<IQueryProcessor>();
++        var rm = await q.ProcessAsync(new GetUserNameByNameQuery(username.ToLower()));
++        if (rm == null || rm.PeerType != PeerType.User)
++        {
++            return null;
++        }
++
++        return (rm.PeerId, rm.UserName);
++    }
++
++    private static async Task<IUserReadModel?> UserByPhoneAsync(IServiceProvider sp, string phone)
++    {
++        var q = sp.GetRequiredService<IQueryProcessor>();
++        var d = Digits(phone);
++        return await q.ProcessAsync(new GetUserByPhoneNumberQuery(d))
++               ?? await q.ProcessAsync(new GetUserByPhoneNumberQuery("+" + d));
++    }
++
++    private static async Task<string?> CheckOwnerAsync(IServiceProvider sp, string username, string? sellerPhone)
++    {
++        var owner = await OwnerOfAsync(sp, username);
++        if (owner == null)
++        {
++            return "NOT_OWNER";
++        }
++
++        var user = await sp.GetRequiredService<IUserAppService>().GetAsync(owner.Value.UserId);
++        return user != null && Digits(user.PhoneNumber) == Digits(sellerPhone) ? null : "NOT_OWNER";
++    }
++
++    private static RequestInfo Request(long userId) => RequestInfo.Empty with
++    {
++        ReqMsgId = Random.Shared.NextInt64(1, long.MaxValue),
++        UserId = userId,
++        RequestId = Guid.NewGuid(),
++        Date = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
++    };
++
++    private async Task<string?> TransferAsync(IServiceProvider sp, JsonObject job, CancellationToken token)
++    {
++        var username = job["username"]!.GetValue<string>();
++        var sellerPhone = job["seller_phone"]?.GetValue<string>();
++        if (await CheckOwnerAsync(sp, username, sellerPhone) is { } notOwner)
++        {
++            return notOwner;
++        }
++
++        var buyer = await UserByPhoneAsync(sp, job["buyer_phone"]!.GetValue<string>());
++        if (buyer == null)
++        {
++            return "BUYER_NOT_SIGNED_UP";
++        }
++
++        var owner = (await OwnerOfAsync(sp, username))!.Value;
++        var bus = sp.GetRequiredService<ICommandBus>();
++        // 1. take the username off the seller's account (same as the seller clearing it in settings)
++        await bus.PublishAsync(new UpdateUserNameCommand(UserNameId.Create(string.Empty), Request(owner.UserId),
++            owner.UserId.ToUserPeer(), string.Empty, owner.UserName), token);
++        for (var i = 0; i < 30 && await OwnerOfAsync(sp, username) != null; i++)
++        {
++            await Task.Delay(500, token);
++        }
++
++        if (await OwnerOfAsync(sp, username) != null)
++        {
++            return "RELEASE_TIMEOUT";
++        }
++
++        // 2. set it on the buyer's account
++        var buyerUser = await sp.GetRequiredService<IUserAppService>().GetAsync(buyer.UserId);
++        await bus.PublishAsync(new UpdateUserNameCommand(UserNameId.Create(username.ToLower()), Request(buyer.UserId),
++            buyer.UserId.ToUserPeer(), username, buyerUser?.UserName), token);
++        for (var i = 0; i < 30; i++)
++        {
++            if ((await OwnerOfAsync(sp, username))?.UserId == buyer.UserId)
++            {
++                return null;
++            }
++
++            await Task.Delay(500, token);
++        }
++
++        return "SET_TIMEOUT";
++    }
++
++    private static async Task LogoutAsync(IServiceProvider sp, string phone)
++    {
++        var user = await UserByPhoneAsync(sp, phone);
++        if (user == null)
++        {
++            return; // no account on the number yet
++        }
++
++        var q = sp.GetRequiredService<IQueryProcessor>();
++        var bus = sp.GetRequiredService<ICommandBus>();
++        var revoked = new List<long>();
++        foreach (var d in await q.ProcessAsync(new GetDeviceByUserIdQuery(user.UserId)))
++        {
++            await bus.PublishAsync(new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(d.PermAuthKeyId), d.PermAuthKeyId, d.TempAuthKeyId));
++            revoked.Add(d.PermAuthKeyId);
++        }
++
++        if (revoked.Count > 0)
++        {
++            await sp.GetRequiredService<IEventBus>().PublishAsync(new SessionRevokedEvent(0, user.UserId, revoked));
 +        }
 +    }
 +}
@@ -2915,6 +3116,20 @@ index 0000000..25d32fd
 +    public TNew ToLatestLayerData(IRequestInput request, TOld data) =>
 +        throw new NotSupportedException($"{typeof(TOld).FullName} is not supported, update the app");
 +}
+diff --git a/source/src/MyTelegram.ReadModel/Impl/UserNameReadModel.cs b/source/src/MyTelegram.ReadModel/Impl/UserNameReadModel.cs
+index f950313..d789790 100644
+--- a/source/src/MyTelegram.ReadModel/Impl/UserNameReadModel.cs
++++ b/source/src/MyTelegram.ReadModel/Impl/UserNameReadModel.cs
+@@ -41,6 +41,9 @@ public class UserNameReadModel : ReadModelBase, IUserNameReadModel,
+         }
+         else
+         {
++            // LarpGram: a released username taken again must become visible again (soft delete)
++            IsDeleted = false;
++            DeletedAt = null;
+             Id = domainEvent.AggregateIdentity.Value;
+             UserName = domainEvent.AggregateEvent.UserName;
+             PeerId = domainEvent.AggregateEvent.Peer.PeerId;
 diff --git a/source/src/MyTelegram.Schema/Entities/TMessageEntityTonAddress.cs b/source/src/MyTelegram.Schema/Entities/TMessageEntityTonAddress.cs
 new file mode 100644
 index 0000000..6d705a5

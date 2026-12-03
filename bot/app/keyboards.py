@@ -13,7 +13,8 @@ def main(lang: str, uid: int) -> InlineKeyboardMarkup:
         [B(text=t(lang, "btn_get"), callback_data="get"), B(text=t(lang, "btn_shop"), callback_data="shop")],
         [B(text=t(lang, "btn_my"), callback_data="my"), B(text=t(lang, "btn_profile"), callback_data="profile")],
         [B(text=t(lang, "btn_bonus"), callback_data="bonus"), B(text=t(lang, "btn_refs"), callback_data="refs")],
-        [B(text=t(lang, "btn_settings"), callback_data="settings")],
+        [B(text="🏪 " + ("Маркет" if lang != "en" else "Market"), callback_data="mkt"),
+         B(text=t(lang, "btn_settings"), callback_data="settings")],
     ]
     if uid in settings.admin_ids:
         rows.append([B(text=t(lang, "btn_admin"), callback_data="adm")])
