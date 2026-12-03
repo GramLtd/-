@@ -81,6 +81,15 @@ def main():
 
     refresh_fake_profiles(src)
 
+    # sideloading (Sideloadly / AltStore with a personal Apple ID) renames the bundle and often
+    # leaves the app without its app group: Telegram then stops on a black screen ("Error 2").
+    # Fall back to the app's own Library folder (extensions then don't share data, the app works).
+    sub(src / "submodules/TelegramUI/Sources/AppDelegate.swift",
+        "let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)\n",
+        "let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)"
+        " ?? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first // LarpGram: sideloaded\n",
+        literal=True)
+
     # GitHub's macOS runners ship an older Xcode than the fork asks for: drop the one
     # iOS 27.1-only call (an optional layout hint) so the app builds with that SDK too
     sub(src / "submodules/Display/Source/WindowContent.swift",
