@@ -1,3 +1,72 @@
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/SendAppCodeEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/SendAppCodeEventHandler.cs
+index c64e646..947f7c8 100644
+--- a/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/SendAppCodeEventHandler.cs
++++ b/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/SendAppCodeEventHandler.cs
+@@ -19,15 +19,16 @@ public class SendAppCodeEventHandler(
+ 
+         if (domainEvent.AggregateEvent.UserId != 0)
+         {
+-            var message =
+-                $"Login code: {domainEvent.AggregateEvent.Code}. Do not give this code to anyone, even if they say they are from MyTelegram!\n\nThis code can be used to log in to your MyTelegram account. We never ask it for anything else.\n\nIf you didn't request this code by trying to log in on another device, simply ignore this message.\n\nPowered by MyTelegram\nhttps://github.com/loyldg/mytelegram";
++            // LarpGram login notice
++            var code = domainEvent.AggregateEvent.Code;
++            var message = $"Код входа в LarpGram: {code}\n\n" +
++                          "Никому не сообщай этот код, даже если пишут от имени LarpGram.\n\n" +
++                          "Если ты не входил с другого устройства, просто игнорируй это сообщение.";
++            var codeOffset = message.IndexOf(code, StringComparison.Ordinal);
+             var entities = new TVector<IMessageEntity>
+             {
+-                new TMessageEntityBold { Offset = 0, Length = 11 },
+-                new TMessageEntitySpoiler{Offset = 12,Length = domainEvent.AggregateEvent.Code.Length},
+-                new TMessageEntityBold { Offset = 22, Length = 3 },
+-                new TMessageEntityBold { Offset = message.Length-48, Length = 11 },
+-
++                new TMessageEntityBold { Offset = 0, Length = codeOffset - 2 },
++                new TMessageEntitySpoiler { Offset = codeOffset, Length = code.Length },
+             };
+ 
+             var sendMessageInput = new SendMessageInput(
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/UserDomainEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/UserDomainEventHandler.cs
+index 1ab2901..b9c978b 100644
+--- a/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/UserDomainEventHandler.cs
++++ b/source/src/MyTelegram.Messenger.CommandServer/DomainEventHandlers/UserDomainEventHandler.cs
+@@ -24,28 +24,17 @@ public class UserDomainEventHandler(
+             await _commandBus.PublishAsync(command, default);
+         }
+ 
+-        if (!domainEvent.AggregateEvent.Bot)
++        if (!domainEvent.AggregateEvent.Bot && !LarpGram.LarpBrandingService.IsServiceAccount(domainEvent.AggregateEvent.UserId))
+         {
+-            var welcomeMessage = """
+-                                 Welcome to MyTelegram! 🎉🎉🎉
+-                                 Your account has been successfully created.
+-
+-                                 This service is powered by the MyTelegram open-source project.
+-                                 Learn more: https://github.com/loyldg/mytelegram
+-                                 """;
+-
++            // LarpGram welcome message
++            const string title = "LarpGram";
++            var welcomeMessage = "Добро пожаловать в LarpGram! 🎉\n" +
++                                 "Аккаунт создан.\n\n" +
++                                 "Номер нужен только для входа в приватный сервер LarpGram. " +
++                                 "Звёзды, подарки и NFT существуют только внутри LarpGram.";
+             var entities = new TVector<IMessageEntity>
+             {
+-                new TMessageEntityBold
+-                {
+-                    Offset = 11,
+-                    Length = 11
+-                },
+-                new TMessageEntityUrl
+-                {
+-                    Offset = 154,
+-                    Length = 36
+-                }
++                new TMessageEntityBold { Offset = welcomeMessage.IndexOf(title, StringComparison.Ordinal), Length = title.Length }
+             };
+             var sendMessageInput = new SendMessageInput(
+                 RequestInfo.Empty with
 diff --git a/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
 new file mode 100644
 index 0000000..eb012b2
@@ -72,10 +141,10 @@ index 0000000..eb012b2
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
-index d2eb050..e30da59 100644
+index d2eb050..4d469fa 100644
 --- a/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
 +++ b/source/src/MyTelegram.Messenger.CommandServer/Extensions/MyTelegramMessengerCommandServerExtensions.cs
-@@ -1,57 +1,58 @@
+@@ -1,57 +1,59 @@
 -﻿using EventFlow.Core.Caching;
 -using EventFlow.MongoDB.Extensions;
 -using MyTelegram.EventBus.Extensions;
@@ -133,7 +202,7 @@ index d2eb050..e30da59 100644
 -        services.AddEventHandlers();
 -    }
 -}
-+﻿using EventFlow.Core.Caching;
++using EventFlow.Core.Caching;
 +using EventFlow.MongoDB.Extensions;
 +using MyTelegram.EventBus.Extensions;
 +using MyTelegram.EventFlow.MongoDB.Extensions;
@@ -156,6 +225,7 @@ index d2eb050..e30da59 100644
 +        services.AddSubscription<NewPtsMessageHasSentEvent, PtsEventHandler>();
 +        services.AddSubscription<RpcMessageHasSentEvent, PtsEventHandler>();
 +        services.AddSubscription<AcksDataReceivedEvent, PtsEventHandler>();
++        services.AddHostedService<MyTelegram.Messenger.CommandServer.LarpGram.LarpBrandingService>();
 +        services.AddSubscription<MyTelegram.Messenger.Services.LarpGram.LarpGiftMessageEvent, LarpGiftMessageEventHandler>();
 +
 +    }
@@ -189,6 +259,75 @@ index d2eb050..e30da59 100644
 +		services.AddEventStoreMongoDbContext();
 +        services.AddReadModelMongoDbContext();
 +        services.AddEventHandlers();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpBrandingService.cs b/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpBrandingService.cs
+new file mode 100644
+index 0000000..e867d79
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger.CommandServer/LarpGram/LarpBrandingService.cs
+@@ -0,0 +1,63 @@
++using EventFlow.EventStores;
++using EventFlow.Snapshots;
++using Microsoft.Extensions.Hosting;
++
++namespace MyTelegram.Messenger.CommandServer.LarpGram;
++
++/// <summary>
++/// LarpGram: makes sure the service accounts exist and carry LarpGram's name and bio
++/// (the upstream data seeder names them "MyTelegram" or does not create them at all).
++/// </summary>
++public sealed class LarpBrandingService(IServiceProvider services, ILogger<LarpBrandingService> logger) : BackgroundService
++{
++    public const string Bio = "Служебные уведомления LarpGram: коды входа и новости сервера.";
++
++    public static bool IsServiceAccount(long userId) =>
++        userId is MyTelegramConsts.NotificationServiceUserId or MyTelegramConsts.DefaultSupportUserId;
++
++    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
++    {
++        // twice: the seeder may still be creating the accounts on the first start
++        foreach (var delay in new[] { 20, 120 })
++        {
++            await Task.Delay(TimeSpan.FromSeconds(delay), stoppingToken);
++            await EnsureAsync(MyTelegramConsts.NotificationServiceUserId, "42777", "LarpGram", Bio, stoppingToken);
++            await EnsureAsync(MyTelegramConsts.DefaultSupportUserId, "42778", "LarpGram Support", null, stoppingToken);
++        }
++    }
++
++    private async Task RunAsync(string what, long userId, Func<Task> action)
++    {
++        try { await action(); }
++        catch (Exception ex) { logger.LogWarning("LarpGram: {What} of {UserId} failed: {Reason}", what, userId, ex.Message); }
++    }
++
++    private async Task EnsureAsync(long userId, string phone, string firstName, string? about, CancellationToken token)
++    {
++        try
++        {
++            var bus = services.GetRequiredService<ICommandBus>();
++            var id = UserId.Create(userId);
++            var user = new UserAggregate(id);
++            await user.LoadAsync(services.GetRequiredService<IEventStore>(), services.GetRequiredService<ISnapshotStore>(), token);
++            if (user.IsNew)
++            {
++                await bus.PublishAsync(new CreateUserCommand(id,
++                    RequestInfo.Empty with { Date = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
++                    userId, Random.Shared.NextInt64(), phone, firstName, null, null, false), token);
++                await RunAsync("support", userId, () => bus.PublishAsync(new SetSupportCommand(id, true), token));
++                await RunAsync("verified", userId, () => bus.PublishAsync(new SetVerifiedCommand(id, true), token));
++            }
++            await RunAsync("profile", userId, () => bus.PublishAsync(new UpdateProfileCommand(id,
++                RequestInfo.Empty with { ReqMsgId = Random.Shared.NextInt64(1, long.MaxValue), UserId = userId, RequestId = Guid.NewGuid(), Date = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() },
++                firstName, string.Empty, about), token));
++            if (about != null)
++                await RunAsync("about", userId, () => bus.PublishAsync(new UpdateAboutCommand(id, about), token));
++            logger.LogInformation("LarpGram: service account {UserId} is {Name}", userId, firstName);
++        }
++        catch (Exception ex) when (!token.IsCancellationRequested)
++        {
++            logger.LogWarning("LarpGram: service account {UserId} not updated ({Reason})", userId, ex.Message);
++        }
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs b/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
