@@ -52,7 +52,10 @@ jobs:
       - name: Patch to LarpGram
         run: |
           python3 -m pip install -q --break-system-packages pillow cryptography || python3 -m pip install -q pillow cryptography
-          python3 clients/ios/patch_ios.py /Users/Shared/telegram-ios --host "$HOST" --pubkey server_public.pem --icon larpgram-icon.jpg
+          # the server IP is baked in too (resolved now, from the same DuckDNS name)
+          IP=$(python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$HOST" 2>/dev/null || true)
+          echo "server $HOST -> ${IP:-unresolved}"
+          python3 clients/ios/patch_ios.py /Users/Shared/telegram-ios --host "$HOST" --ip "$IP" --pubkey server_public.pem --icon larpgram-icon.jpg
 
       - name: Xcode
         run: |

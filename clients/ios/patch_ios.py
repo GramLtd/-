@@ -58,6 +58,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src", type=Path)
     ap.add_argument("--host", required=True)
+    ap.add_argument("--ip", default="", help="server IPv4, tried before the host name")
     ap.add_argument("--pubkey", type=Path, required=True)
     ap.add_argument("--icon", type=Path, required=True)
     a = ap.parse_args()
@@ -66,8 +67,13 @@ def main():
         raise SystemExit("bad key or host")
     src = a.src
 
-    # server address (MtProtoKit resolves host names itself)
-    sub(src / "submodules/TelegramCore/Sources/Network/Network.swift", r'"192\.168\.1\.100"', f'"{a.host}"')
+    # server address: the IP first (on iOS the app did not reach the server by host name),
+    # the host name as a second address for when the IP changes
+    if a.ip and not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", a.ip):
+        raise SystemExit("bad ip")
+    # MTContext walks the list from the end: the IP goes last so it is tried first
+    seeds = f'"{a.host}"' + (f', "{a.ip}"' if a.ip else "")
+    sub(src / "submodules/TelegramCore/Sources/Network/Network.swift", r'"192\.168\.1\.100"', seeds)
 
     # server RSA key (fingerprint is computed by MtProtoKit)
     objc_key = '@"' + '"\n             "'.join(l + "\\n" for l in pem.splitlines()[:-1]) + '"\n             "' + pem.splitlines()[-1] + '"'
