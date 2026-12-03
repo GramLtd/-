@@ -178,6 +178,29 @@ class MarketLot(Base):
     updated_at: Mapped[int | None] = mapped_column(Integer)
 
 
+class StarsTx(Base):
+    """Every change of a wallet (stars or TON), shown as the Stars / TON history in the app."""
+    __tablename__ = "stars_tx"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)        # users.id (wallet owner)
+    stars: Mapped[int] = mapped_column(Integer, default=0)              # signed change
+    ton_nano: Mapped[int] = mapped_column(BigInteger, default=0)        # signed change
+    kind: Mapped[str] = mapped_column(String(24))
+    title: Mapped[str | None] = mapped_column(String(128))
+    peer_id: Mapped[int | None] = mapped_column(BigInteger)             # LarpGram user on the other side
+    gift_id: Mapped[int | None] = mapped_column(Integer)                # user_gifts.id
+    date: Mapped[int] = mapped_column(Integer)
+
+
+def add_tx(s, user, kind: str, stars: int = 0, ton_nano: int = 0, title: str | None = None,
+           peer_id: int | None = None, gift_id: int | None = None) -> None:
+    """Record a wallet change. Call it next to the balance change, in the same session."""
+    import time
+    if stars or ton_nano:
+        s.add(StarsTx(user_id=user.id if hasattr(user, "id") else int(user), stars=stars, ton_nano=ton_nano,
+                      kind=kind, title=title and title[:128], peer_id=peer_id, gift_id=gift_id, date=int(time.time())))
+
+
 class ServerJob(Base):
     """Work for the LarpGram server that the bot cannot do itself (e.g. sign a sold number's
     old owner out of the account)."""

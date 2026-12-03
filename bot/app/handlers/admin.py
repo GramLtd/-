@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 
 from .. import keyboards as K
 from ..config import settings
-from ..db import Number, Payment, Session, User, set_setting
+from ..db import Number, Payment, Session, User, add_tx, set_setting
 from ..numbers import digits, fmt, is_valid
 from .user import show
 
@@ -125,8 +125,10 @@ async def cmd_give(m: Message, command: CommandObject):
             return await m.answer("Не найден")
         if command.command == "give":
             u.stars += int(amount)
+            add_tx(s, u, "admin", stars=int(amount))
         else:
             u.ton_nano += int(amount * 1e9)
+            add_tx(s, u, "admin", ton_nano=int(amount * 1e9))
         await s.commit()
         await m.answer(f"✅ ⭐ {u.stars} · 💎 {u.ton_nano / 1e9:.3f}")
 

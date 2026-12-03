@@ -198,7 +198,7 @@ async def fulfil(bot: Bot, user: User, purpose: str) -> str:
             return t(L, "bought", phone=fmt(val))
         # Number got taken while paying: refund into internal balance.
         price = await price_for(val)
-        await add_stars(user.id, price)
+        await add_stars(user.id, price, kind="refund")
         return t(L, "taken_meanwhile") + f"\n+{price} ⭐"
     if kind == "stars":
         await add_stars(user.id, int(val))

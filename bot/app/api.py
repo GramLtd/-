@@ -8,7 +8,7 @@ from aiogram import Bot
 from aiohttp import web
 
 from .config import settings
-from .db import Number, Session, User
+from .db import Number, Session, User, add_tx
 from .i18n import t
 from . import gifts, market
 from .db import GiftAttr, GiftType
@@ -100,6 +100,7 @@ async def wallet_charge(request: web.Request):
             return web.json_response({"ok": False, "error": "BALANCE_TOO_LOW"}, status=402)
         u.stars += d_stars
         u.ton_nano += d_ton
+        add_tx(s, u, data.get("kind") or "charge", stars=d_stars, ton_nano=d_ton, title=data.get("title"))
         await s.commit()
         return web.json_response({"ok": True, "stars": u.stars, "ton_nano": u.ton_nano})
 
@@ -167,6 +168,17 @@ async def gifts_convert(request, d):
 async def gifts_save(request, d):
     await gifts.set_saved(int(d["owner_id"]), int(d["gift_id"]), bool(d.get("unsave")))
     return {}
+
+
+async def wallet_history(request: web.Request):
+    q = request.query
+    ids = [int(x) for x in q.get("ids", "").split(",") if x.isdigit()] or None
+    try:
+        r = await gifts.history(request.match_info["phone"], q.get("ton") == "1", q.get("dir", "all"),
+                                int(q.get("offset", 0)), min(int(q.get("limit", 50)), 100), ids)
+    except gifts.GiftError as e:
+        return web.json_response({"ok": False, "error": str(e)}, status=400)
+    return web.json_response({"ok": True, **r})
 
 
 @_gift_route
@@ -284,6 +296,7 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/login_alert", login_alert)
     app.router.add_get("/api/wallet/{phone}", wallet)
     app.router.add_post("/api/wallet/charge", wallet_charge)
+    app.router.add_get("/api/wallet/{phone}/history", wallet_history)
     app.router.add_get("/api/gifts/catalog", gifts_catalog)
     app.router.add_get("/api/gifts/attrs/{type_id}", gifts_attrs)
     app.router.add_post("/api/gifts/send", gifts_send)

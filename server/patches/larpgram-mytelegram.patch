@@ -2136,6 +2136,74 @@ index a765106..026a628 100644
 +        return new TStarsStatus { Balance = balance, Chats = [], Users = [] };
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsByIDHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsByIDHandler.cs
+index 0be3942..513dfc9 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsByIDHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsByIDHandler.cs
+@@ -1,3 +1,6 @@
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
+ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <summary>
+ /// Obtain info about <a href="https://corefork.telegram.org/api/stars#balance-and-transaction-history">Telegram Star transactions »</a> using specific transaction IDs.
+@@ -10,10 +13,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <remarks>
+ /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+ /// </remarks>
+-internal sealed class GetStarsTransactionsByIDHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID, MyTelegram.Schema.Payments.IStarsStatus>
++internal sealed class GetStarsTransactionsByIDHandler(ILarpBotClient bot, ILarpStarsHistory history) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID, MyTelegram.Schema.Payments.IStarsStatus>
+ {
+-    protected override Task<MyTelegram.Schema.Payments.IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID obj)
++    protected override async Task<MyTelegram.Schema.Payments.IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID obj)
+     {
+-        throw new NotImplementedException();
++        if (!bot.Enabled || obj.Peer is not TInputPeerSelf)
++        {
++            return new TStarsStatus { Balance = obj.Ton ? new TStarsTonAmount() : new TStarsAmount(), History = [], Chats = [], Users = [] };
++        }
++
++        var ids = obj.Id.OfType<TInputStarsTransaction>().Select(x => x.Id).ToList();
++        return await history.GetAsync(input, obj.Ton, "all", null, 100, ids);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsHandler.cs
+index 6dccae0..320d028 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetStarsTransactionsHandler.cs
+@@ -1,5 +1,7 @@
+ using MyTelegram.Schema.Payments;
+ 
++using MyTelegram.Messenger.Services.LarpGram;
++
+ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <summary>
+ /// Fetch <a href="https://corefork.telegram.org/api/stars#balance-and-transaction-history">Telegram Stars transactions</a>.The <code>inbound</code> and <code>outbound</code> flags are mutually exclusive: if none of the two are set, both incoming and outgoing transactions are fetched.
+@@ -13,11 +15,17 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <remarks>
+ /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
+ /// </remarks>
+-internal sealed class GetStarsTransactionsHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactions, MyTelegram.Schema.Payments.IStarsStatus>
++internal sealed class GetStarsTransactionsHandler(ILarpBotClient bot, ILarpStarsHistory history) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactions, MyTelegram.Schema.Payments.IStarsStatus>
+ {
+     protected override async Task<MyTelegram.Schema.Payments.IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactions obj)
+     {
+-        return new TStarsStatus { Balance = new TStarsAmount(), Chats = [], Users = [] }
+-        ;
++        if (!bot.Enabled || obj.Peer is not TInputPeerSelf || !string.IsNullOrEmpty(obj.SubscriptionId))
++        {
++            return new TStarsStatus { Balance = obj.Ton ? new TStarsTonAmount() : new TStarsAmount(), History = [], Chats = [], Users = [] };
++        }
++
++        // LarpGram: the internal wallet history kept by the auth bot
++        var direction = obj.Inbound ? "in" : obj.Outbound ? "out" : "all";
++        return await history.GetAsync(input, obj.Ton, direction, obj.Offset, obj.Limit);
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs
 index ec477e2..de144af 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetUniqueStarGiftHandler.cs
@@ -3531,6 +3599,101 @@ index 0000000..a9f8010
 +        }
 +
 +        return list;
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpStarsHistory.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpStarsHistory.cs
+new file mode 100644
+index 0000000..b18cf1f
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpStarsHistory.cs
+@@ -0,0 +1,89 @@
++using System.Text.Json.Nodes;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// Stars / TON history of the LarpGram wallet (kept by the auth bot), as payments.starsStatus.
++/// </summary>
++public interface ILarpStarsHistory
++{
++    Task<IStarsStatus> GetAsync(IRequestInput input, bool ton, string direction, string? offset, int limit, IEnumerable<string>? ids = null);
++}
++
++public class LarpStarsHistory(ILarpBotClient bot, ILarpGiftService gifts, IUserConverterService userConverterService)
++    : ILarpStarsHistory, ITransientDependency
++{
++    // the LarpGram service account shows as the other side of bot top-ups, bonuses and market deals
++    private const long ServiceUserId = 777000;
++
++    private static readonly Dictionary<string, string> Titles = new()
++    {
++        ["topup"] = "Пополнение",
++        ["refund"] = "Возврат",
++        ["market_refund"] = "Возврат",
++        ["market_buy"] = "Покупка на маркете",
++        ["market_sell"] = "Продажа на маркете",
++        ["number_buy"] = "Покупка номера",
++        ["daily"] = "Ежедневный бонус",
++        ["referral"] = "Бонус за друга",
++        ["roulette"] = "Рулетка",
++        ["admin"] = "Начисление",
++        ["charge"] = "Оплата",
++    };
++
++    public async Task<IStarsStatus> GetAsync(IRequestInput input, bool ton, string direction, string? offset, int limit, IEnumerable<string>? ids = null)
++    {
++        int.TryParse(offset, out var off);
++        limit = limit is > 0 and <= 100 ? limit : 50;
++        var url = $"api/wallet/{await gifts.GetPhoneAsync(input.UserId)}/history?ton={(ton ? 1 : 0)}&dir={direction}&offset={off}&limit={limit}";
++        if (ids != null)
++        {
++            url += "&ids=" + string.Join(",", ids.Where(x => x.All(char.IsDigit)));
++        }
++
++        var r = await bot.GetAsync(url);
++        var history = new TVector<IStarsTransaction>();
++        var userIds = new HashSet<long>();
++        foreach (var node in r["items"]?.AsArray() ?? [])
++        {
++            var it = node!.AsObject();
++            var kind = it["kind"]?.GetValue<string>() ?? "";
++            var amount = it["amount"]?.GetValue<long>() ?? 0;
++            var peerId = it["peer_id"]?.GetValue<long?>() is > 0 and var p ? p : ServiceUserId;
++            var tx = new TStarsTransaction
++            {
++                Id = it["id"]!.ToString(),
++                Amount = ton ? new TStarsTonAmount { Amount = amount } : new TStarsAmount { Amount = amount },
++                Date = it["date"]?.GetValue<int>() ?? 0,
++                Peer = new TStarsTransactionPeer { Peer = new TPeerUser { UserId = peerId } },
++                Refund = kind is "refund" or "market_refund",
++                StargiftUpgrade = kind == "gift_upgrade",
++                StargiftResale = kind is "resale_buy" or "resale_sell",
++            };
++            if (it["gift"] is JsonObject g)
++            {
++                tx.Stargift = await gifts.ToGiftAsync(g);
++            }
++            else if (Titles.TryGetValue(kind, out var title))
++            {
++                var extra = it["title"]?.GetValue<string>();
++                tx.Title = string.IsNullOrEmpty(extra) ? title : $"{title} {extra}";
++            }
++
++            userIds.Add(peerId);
++            history.Add(tx);
++        }
++
++        var users = await userConverterService.GetUserListAsync(input, userIds.ToList());
++        var balance = r["balance"]?.GetValue<long>() ?? 0;
++        return new TStarsStatus
++        {
++            Balance = ton ? new TStarsTonAmount { Amount = balance } : new TStarsAmount { Amount = balance },
++            History = history,
++            NextOffset = r["next_offset"] is JsonValue n && n.GetValue<int?>() is { } next ? next.ToString() : null,
++            Chats = [],
++            Users = new TVector<IUser>(users),
++        };
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/MissingRequestConverter.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/MissingRequestConverter.cs

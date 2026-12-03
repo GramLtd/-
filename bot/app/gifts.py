@@ -5,7 +5,7 @@ import time
 
 from sqlalchemy import func, select
 
-from .db import EmojiStatus, GiftAttr, GiftType, Number, Session, User, UserGift
+from .db import EmojiStatus, GiftAttr, GiftType, Number, Session, StarsTx, User, UserGift, add_tx
 from .numbers import digits
 
 
@@ -94,6 +94,8 @@ async def send(from_id: int, from_phone: str, to_id: int, gift_type_id: int, mes
         g = UserGift(gift_type_id=t.id, owner_id=to_id, from_id=from_id, message=(message or None) and message[:255],
                      name_hidden=name_hidden, prepaid_upgrade=include_upgrade, date=int(time.time()))
         s.add(g)
+        await s.flush()
+        add_tx(s, payer, "gift_send", stars=-price, peer_id=to_id, gift_id=g.id)
         await s.commit()
         return await _gift_dict(s, g)
 
@@ -150,6 +152,7 @@ async def upgrade(owner_id: int, owner_phone: str, gift_id: int) -> dict:
             if payer.stars < t.upgrade_stars:
                 raise GiftError("BALANCE_TOO_LOW")
             payer.stars -= t.upgrade_stars
+            add_tx(s, payer, "gift_upgrade", stars=-t.upgrade_stars, peer_id=owner_id, gift_id=g.id)
         rows = (await s.execute(select(GiftAttr).where(
             (GiftAttr.gift_type_id == t.id) | GiftAttr.gift_type_id.is_(None)))).scalars().all()
         by = {k: [a for a in rows if a.kind == k] for k in ("model", "pattern", "backdrop")}
@@ -185,7 +188,9 @@ async def convert(owner_id: int, owner_phone: str, gift_id: int) -> dict:
             raise GiftError("STARGIFT_CONVERT_UNIQUE")
         t = await s.get(GiftType, g.gift_type_id)
         payer = await _wallet_user(s, owner_phone)
-        payer.stars += t.convert_stars + (t.upgrade_stars if g.prepaid_upgrade else 0)
+        got = t.convert_stars + (t.upgrade_stars if g.prepaid_upgrade else 0)
+        payer.stars += got
+        add_tx(s, payer, "gift_convert", stars=got, peer_id=g.from_id, gift_id=g.id)
         g.converted = True
         await s.commit()
         return {"stars": payer.stars}
@@ -366,8 +371,40 @@ async def buy_resale(buyer_id: int, buyer_phone: str, gift_id: int, seller_phone
             buyer.stars -= price
             seller.stars += price
         seller_id = g.owner_id
+        d_stars, d_ton = (0, price) if ton else (price, 0)
+        add_tx(s, buyer, "resale_buy", stars=-d_stars, ton_nano=-d_ton, peer_id=seller_id, gift_id=g.id)
+        add_tx(s, seller, "resale_sell", stars=d_stars, ton_nano=d_ton, peer_id=buyer_id, gift_id=g.id)
         _change_owner(g, to_id or buyer_id)
         g.from_id = buyer_id if to_id and to_id != buyer_id else seller_id
         await _unwear(s, g.id)
         await s.commit()
         return {"gift": await _gift_dict(s, g), "seller_id": seller_id, "price": price, "ton": ton}
+
+
+# ------------------------------------------------------------ wallet history
+
+async def history(phone: str, ton: bool, direction: str, offset: int, limit: int, ids: list[int] | None = None) -> dict:
+    """Stars (or TON) history of the wallet that owns phone, newest first. direction: all | in | out."""
+    async with Session() as s:
+        n = await s.get(Number, digits(phone))
+        if not n:
+            raise GiftError("PHONE_NOT_FOUND")
+        u = await s.get(User, n.owner_id)
+        col = StarsTx.ton_nano if ton else StarsTx.stars
+        q = select(StarsTx).where(StarsTx.user_id == u.id, col != 0)
+        if ids is not None:
+            q = q.where(StarsTx.id.in_(ids))
+        if direction == "in":
+            q = q.where(col > 0)
+        elif direction == "out":
+            q = q.where(col < 0)
+        rows = (await s.execute(q.order_by(StarsTx.id.desc()).offset(offset).limit(limit + 1))).scalars().all()
+        more = len(rows) > limit
+        items = []
+        for r in rows[:limit]:
+            g = await s.get(UserGift, r.gift_id) if r.gift_id else None
+            items.append({"id": r.id, "amount": r.ton_nano if ton else r.stars, "kind": r.kind, "title": r.title,
+                          "peer_id": r.peer_id, "date": r.date,
+                          "gift": await _gift_dict(s, g) if g and not g.converted else None})
+        return {"balance": u.ton_nano if ton else u.stars, "items": items,
+                "next_offset": offset + limit if more else None}

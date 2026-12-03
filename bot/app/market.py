@@ -10,7 +10,7 @@ import time
 
 from sqlalchemy import select
 
-from .db import MarketLot, Number, ServerJob, Session, User
+from .db import MarketLot, Number, ServerJob, Session, User, add_tx
 
 USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
 MAX_STARS = 10_000_000
@@ -115,6 +115,8 @@ async def buy(buyer_id: int, lot_id: int, buyer_phone: str | None = None) -> Mar
             seller = await s.get(User, lot.seller_id, with_for_update=True)
             buyer.stars -= lot.stars
             seller.stars += lot.stars
+            add_tx(s, buyer, "market_buy", stars=-lot.stars, title=f"+{lot.item}")
+            add_tx(s, seller, "market_sell", stars=lot.stars, title=f"+{lot.item}")
             n.owner_id, n.active = buyer_id, True
             lot.status, lot.buyer_id, lot.updated_at = "sold", buyer_id, now
             # the old owner must not keep a signed-in session on the account
@@ -124,6 +126,7 @@ async def buy(buyer_id: int, lot_id: int, buyer_phone: str | None = None) -> Mar
             if not n or n.owner_id != buyer_id:
                 raise MarketError("not_owner")
             buyer.stars -= lot.stars   # held until the server confirms the transfer
+            add_tx(s, buyer, "market_buy", stars=-lot.stars, title=f"@{lot.item}")
             lot.status, lot.buyer_id, lot.buyer_phone, lot.updated_at = "transferring", buyer_id, buyer_phone, now
         await s.commit()
         return lot
@@ -163,9 +166,11 @@ async def job_done(kind: str, job_id: int, ok: bool, error: str | None) -> Marke
             if ok:
                 seller = await s.get(User, lot.seller_id, with_for_update=True)
                 seller.stars += lot.stars
+                add_tx(s, seller, "market_sell", stars=lot.stars, title=f"@{lot.item}")
                 lot.status = "sold"
             else:
                 buyer.stars += lot.stars   # refund
+                add_tx(s, buyer, "market_refund", stars=lot.stars, title=f"@{lot.item}")
                 # the seller no longer holds the username: take the lot down; otherwise back on sale
                 lot.status = "cancelled" if error == "NOT_OWNER" else "active"
                 lot.error = error

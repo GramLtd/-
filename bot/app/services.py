@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .config import settings
-from .db import Number, Session, User, get_setting
+from .db import Number, Session, User, add_tx, get_setting
 from .numbers import generate_free, is_pretty
 
 
@@ -24,6 +24,7 @@ async def get_or_create(tg: TgUser, ref: int | None = None) -> tuple[User, bool,
                 user.referrer_id = ref
                 bonus = await get_setting(s, "referral_bonus", settings.referral_bonus)
                 referrer.stars += bonus
+                add_tx(s, referrer, "referral", stars=bonus)
                 referrer.referrals += 1
                 rewarded = referrer
         s.add(user)
@@ -71,6 +72,7 @@ async def grant_number(uid: int, phone: str, charge_stars: int = 0) -> str:
             if user.stars < charge_stars:
                 return "balance"
             user.stars -= charge_stars
+            add_tx(s, user, "number_buy", stars=-charge_stars, title=f"+{phone}")
         s.add(Number(phone=phone, owner_id=uid, kind="paid"))
         try:
             await s.commit()
@@ -80,10 +82,11 @@ async def grant_number(uid: int, phone: str, charge_stars: int = 0) -> str:
         return "ok"
 
 
-async def add_stars(uid: int, n: int) -> None:
+async def add_stars(uid: int, n: int, kind: str = "topup") -> None:
     async with Session() as s:
         user = await s.get(User, uid)
         user.stars += n
+        add_tx(s, user, kind, stars=n)
         await s.commit()
 
 
@@ -91,4 +94,5 @@ async def add_ton(uid: int, nano: int) -> None:
     async with Session() as s:
         user = await s.get(User, uid)
         user.ton_nano += nano
+        add_tx(s, user, "topup", ton_nano=nano)
         await s.commit()

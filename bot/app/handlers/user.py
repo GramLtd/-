@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton as B, Message
 
 from .. import keyboards as K
 from ..config import settings
-from ..db import Session, User, get_setting
+from ..db import Session, User, add_tx, get_setting
 from ..i18n import t
 from ..numbers import fmt, user_numbers
 from ..services import free_number, get_or_create, load
@@ -127,6 +127,7 @@ async def cb_daily(c: CallbackQuery, user: User):
             return await c.answer(t(u.lang, "daily_wait", h=h, m=rem // 60), show_alert=True)
         daily = await get_setting(s, "daily_bonus", settings.daily_bonus)
         u.stars += daily
+        add_tx(s, u, "daily", stars=daily)
         u.last_daily = now
         await s.commit()
     await c.answer(t(user.lang, "daily_ok", n=daily), show_alert=True)
@@ -147,6 +148,7 @@ async def cb_spin(c: CallbackQuery, user: User):
             return await c.answer(t(u.lang, "no_balance"), show_alert=True)
         prize = random.choices([p for p, _ in PRIZES], weights=[w for _, w in PRIZES])[0]
         u.stars += prize - cost
+        add_tx(s, u, "roulette", stars=prize - cost)
         await s.commit()
         user.stars = u.stars
     await c.answer(t(user.lang, "roulette_res", prize=prize) if prize else t(user.lang, "roulette_lose"),
