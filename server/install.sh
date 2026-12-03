@@ -151,6 +151,14 @@ COMPOSE=(docker compose --project-directory "$COMPOSE_DIR" -p larpgram
 cat > "${LARPGRAM_BIN:-/usr/local/bin}/larpgram" <<EOF
 #!/bin/sh
 # Shortcut: larpgram ps | larpgram logs -f bot | larpgram restart ...
+# larpgram errors [hours] : which requests failed for the users, most frequent first
+if [ "\$1" = errors ]; then
+  ${COMPOSE[*]} logs --no-color --since "\${2:-24}h" messenger-query-server messenger-command-server 2>&1 |
+    grep -oE 'method not implemented, handler: "?[A-Za-z]+|Process request failed, handler: "?[A-Za-z]+|LarpGram gift error [A-Z_]+' |
+    sed -E 's/Process request failed, handler: "?/failed: /; s/method not implemented, handler: "?/missing: /' |
+    sort | uniq -c | sort -rn | head -40
+  exit 0
+fi
 exec ${COMPOSE[*]} "\$@"
 EOF
 chmod 755 "${LARPGRAM_BIN:-/usr/local/bin}/larpgram"
