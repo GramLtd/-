@@ -148,23 +148,86 @@ def pl_tube(nm, pts, w, col=C, light_dir=(3, -6)):
         grp("seam", [path, stroke(rgb(col["seam"]), 2.2, 80, dash=(5, 4.5))], tr((-lx * 2.2, -ly * 2.2))),
     ])
 
+
+def rgrad_a(stops, s, e, t=2):
+    """Gradient with per-stop alpha. stops: [(pos, hex, alpha)]."""
+    k = []
+    for p, c, a in stops: k += [p] + rgb(c)[:3]
+    for p, c, a in stops: k += [p, a]
+    return {"ty": "gf", "o": st(100), "r": 1, "t": t, "s": st(s), "e": st(e),
+            "h": st(0), "a": st(0), "g": {"p": len(stops), "k": st(k)}}
+
+def soft(cx, cy, w, h, hexc, a, rot=0):
+    """Soft blurred-looking spot (radial alpha falloff) -- fake airbrush."""
+    return grp("soft", [ell(0, 0, w, h), rgrad_a([(0, hexc, a), (.55, hexc, a * .55), (1, hexc, 0)], [0, 0], [w / 2, 0])],
+               tr((cx, cy), (0, 0), (100, 100), rot))
+
+def tube_pts(cl, ws):
+    """Closed outline around a centreline with per-point widths (tapered, rounded caps)."""
+    n = len(cl); L, R = [], []
+    for i, (x, y) in enumerate(cl):
+        a, b = cl[max(i - 1, 0)], cl[min(i + 1, n - 1)]
+        tx, ty = b[0] - a[0], b[1] - a[1]; d = math.hypot(tx, ty) or 1
+        nx, ny = -ty / d, tx / d; w = ws[i] / 2
+        L.append((x + nx * w, y + ny * w)); R.append((x - nx * w, y - ny * w))
+    def cap(i, j, w):
+        tx, ty = cl[i][0] - cl[j][0], cl[i][1] - cl[j][1]; d = math.hypot(tx, ty) or 1
+        return (cl[i][0] + tx / d * w * .5, cl[i][1] + ty / d * w * .5)
+    return L + [cap(n - 1, n - 2, ws[-1])] + R[::-1] + [cap(0, 1, ws[0])]
+
+def pl_limb(nm, cl, ws, light=(1, -1)):
+    """Volumetric plush limb: tapered silhouette, lit top edge, shadowed belly,
+    rim bounce light, seam following the lit side."""
+    pts = tube_pts(cl, ws)
+    path = blob(pts)
+    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    span = max(max(xs) - min(xs), max(ys) - min(ys))
+    lx, ly = light
+    hl = [cx + lx * span * .18, cy + ly * span * .22]
+    items = [path, stroke(rgb(C["edge"]), 7),
+             path, rgrad([(0, "#6a6a7a"), (.35, "#3a3a44"), (.7, "#222228"), (1, "#0e0e12")], hl, [cx - lx * span * .55, cy - ly * span * .7])]
+    out = [grp(nm, items)]
+    # specular streak along the lit side of the centreline
+    lit = [(x + lx * w * .18, y + ly * w * .18) for (x, y), w in zip(cl, ws)]
+    out.append(grp(nm + " spec", [blob(lit, False), stroke(rgb("#9a9aac"), min(ws) * .16, 45)]))
+    out.append(grp(nm + " spec2", [blob(lit, False), stroke(rgb("#ffffff"), min(ws) * .06, 35)]))
+    # bounce light on the underside
+    bel = [(x - lx * w * .36, y - ly * w * .36) for (x, y), w in zip(cl, ws)]
+    out.append(grp(nm + " bounce", [blob(bel, False), stroke(rgb("#4a4a5a"), 3, 55)]))
+    seam = [(x + lx * w * .34, y + ly * w * .34) for (x, y), w in zip(cl, ws)]
+    out.append(grp(nm + " seam", [blob(seam, False), stroke(rgb(C["seam"]), 2.2, 85, dash=(5, 4.5))]))
+    return out
+
 RED, GRN, GOLD, GOLD_D = rgb("#e3262f"), rgb("#14914e"), rgb("#f6c75e"), rgb("#8a5c14")
 INK = rgb("#121214")
 WH = dict(edge="#6d6d78", sh="#a9a9b6", base="#ececf1", lt="#ffffff", seam="#b3b3c0", sheen="#ffffff")
 
 def sneaker(nm, cx, cy, rot, sc=1.0):
     items = [
-        grp("upper", [ell(0, -8, 84, 96), rgrad([(0, C["lt"]), (.55, C["base"]), (1, C["sh"])], [16, -40], [-40, 40]),
-                      stroke(rgb(C["edge"]), 6)]),
-        grp("midsole", [ell(0, 6, 72, 82), rgrad([(0, "#ffffff"), (.6, "#e6e6ee"), (1, "#9d9daa")], [12, -14], [-34, 40]),
-                        stroke(rgb("#55555f"), 3)]),
-        grp("tread", [ell(0, 10, 50, 60), rgrad([(0, "#4a4a55"), (1, "#141418")], [6, -4], [-26, 30])]),
-        grp("tread seam", [ell(0, 10, 40, 50), stroke(rgb("#7a7a88"), 2, dash=(4, 4))]),
-        grp("ms seam", [ell(0, 6, 64, 74), stroke(rgb("#b9b9c6"), 1.8, dash=(4, 4))]),
+        grp("upper", [blob([(-44, -10), (-30, -50), (0, -62), (30, -50), (44, -10), (36, 22), (0, 34), (-36, 22)]),
+                      stroke(rgb(C["edge"]), 6),
+                      blob([(-44, -10), (-30, -50), (0, -62), (30, -50), (44, -10), (36, 22), (0, 34), (-36, 22)]),
+                      rgrad([(0, "#70707f"), (.4, "#34343d"), (1, "#0c0c10")], [20, -46], [-40, 30])]),
+        soft(18, -40, 34, 18, "#ffffff", .25, -30),
     ]
-    for dy in (0, 10, 20):
-        hw = 14 - abs(dy - 10) * .4
-        items.append(grp("bar", [blob([(-hw, dy), (hw, dy)], closed=False), stroke(rgb("#62626e"), 3)]))
+    # sidewall: stacked ellipses = thick rubber sole
+    for i, (dy, c) in enumerate([(-4, "#8e8e9c"), (-1, "#a6a6b3"), (2, "#bdbdc9")]):
+        items.append(grp("wall%d" % i, [ell(0, dy, 76, 86), fill(rgb(c)), stroke(rgb("#4a4a54"), 3)]))
+    items += [
+        grp("face", [ell(0, 7, 72, 82), rgrad([(0, "#ffffff"), (.55, "#ececf2"), (1, "#a4a4b2")], [14, -18], [-34, 40]),
+                     stroke(rgb("#5a5a66"), 2.5)]),
+        grp("ms seam", [ell(0, 7, 64, 74), stroke(rgb("#b9b9c6"), 1.8, dash=(4, 4))]),
+        grp("tread", [ell(0, 11, 50, 60), rgrad([(0, "#565663"), (.6, "#24242b"), (1, "#0f0f13")], [8, -8], [-26, 30]),
+                      stroke(rgb("#0a0a0c"), 2)]),
+        grp("tread lip", [ell(1.5, 9, 50, 60), stroke(rgb("#ffffff"), 1.6, 45)]),
+        grp("tread seam", [ell(0, 11, 40, 50), stroke(rgb("#7a7a88"), 2, dash=(4, 4))]),
+    ]
+    for dy in (1, 11, 21):
+        hw = 14 - abs(dy - 11) * .4
+        items.append(grp("bar", [blob([(-hw, dy), (hw, dy)], closed=False), stroke(rgb("#0c0c0f"), 4),
+                                 grp("hl", [blob([(-hw, dy), (hw, dy)], closed=False), stroke(rgb("#74748a"), 1.6)], tr((0, -1.8)))]))
+    items.append(soft(14, -6, 26, 12, "#ffffff", .7, -30))
     return grp(nm, items, tr((cx, cy), (0, 0), (sc * 100, sc * 100), rot))
 
 HEARTPTS = [(0, -36, 0), (24, -64), (58, -60), (74, -28), (62, 10), (30, 42), (0, 66, .25),
@@ -189,8 +252,8 @@ body = layer("BODY", [], ty=3, parent=root, p=(232, 404), a=(232, 404),
 L.append(body)
 
 # right leg: long, stretched to the right, foot up (behind torso)
-legR = layer("leg R", [pl_tube("leg", [(262, 392), (330, 404), (392, 392)], 54),
-                       sneaker("shoe", 412, 368, -58, .92)],
+legR = layer("leg R", pl_limb("leg", [(258, 388), (300, 400), (346, 402), (394, 388)], [70, 62, 54, 50]) + [
+                       sneaker("shoe", 414, 366, -58, .92)],
              parent=root, p=(268, 392), a=(268, 392),
              r=anim([(0, 0), (30, -3), (60, 0), (120, 0), (138, -6), (156, 2), (172, 0), (180, 0)]))
 L.append(legR)
@@ -201,14 +264,14 @@ torso = layer("torso", pl_part("torso", torso_pts, [300, 270], [150, 410], (238,
 L.append(torso)
 
 # left leg: bent toward viewer, foot bottom-left (in front of torso)
-legL = layer("leg L", [pl_tube("leg", [(196, 384), (160, 410), (134, 428)], 58),
+legL = layer("leg L", [soft(196, 378, 90, 40, "#000000", .55, 20)] + pl_limb("leg", [(204, 376), (178, 398), (154, 418), (136, 430)], [76, 68, 60, 54], light=(.8, -1)) + [
                        sneaker("shoe", 120, 440, 34)],
              parent=root, p=(196, 386), a=(196, 386),
              r=anim([(0, 0), (90, 0), (106, 6), (122, -3), (138, 2), (152, 0), (180, 0)]))
 L.append(legL)
 
 # right arm (behind heart on the far side)
-armR = layer("arm R", [pl_tube("arm", [(318, 262), (352, 292), (340, 330)], 44)], parent=body,
+armR = layer("arm R", pl_limb("arm", [(316, 262), (344, 284), (350, 310), (338, 332)], [52, 48, 44, 40]), parent=body,
              p=anim([(0, [0, 0, 0]), (50, [0, 0, 0]), (70, [-5, 2, 0]), (98, [-5, 2, 0]), (114, [3, -1, 0]),
                      (130, [0, 0, 0]), (180, [0, 0, 0])]), a=(0, 0))
 L.append(armR)
@@ -244,26 +307,56 @@ L.append(opening)
 
 mask_pts = [(208, 142), (232, 110), (280, 100), (322, 116), (340, 158), (332, 206), (306, 238),
             (274, 262, .4), (240, 240), (214, 206), (202, 172)]
-face = pl_part("mask", mask_pts, [300, 120], [210, 250], (272, 180), .9, col=WH, sheen=(304, 124, 30, 14, 60))
+MP = blob(mask_pts)
+mask_base = layer("mask", [grp("mask", [MP, stroke(rgb("#5c5c68"), 5), MP,
+                                        rgrad([(0, "#ffffff"), (.5, "#f6f6f9"), (.85, "#d6d6e0"), (1, "#a8a8b8")], [298, 128], [190, 262])])],
+                  parent=head)
+shade = [
+    soft(204, 186, 70, 190, "#8a8aa0", .4, 8),        # far side turning away (3/4)
+    soft(276, 96, 180, 50, "#4a4a5a", .35),             # hood cast shadow on top
+    soft(240, 168, 58, 40, "#9a9ab0", .35, -6),         # eye socket L
+    soft(302, 164, 46, 34, "#9a9ab0", .3, -6),        # eye socket R
+    soft(292, 124, 70, 36, "#ffffff", .95, -10),       # forehead highlight
+    soft(232, 206, 42, 30, "#ffffff", .9),             # cheekbone L
+    soft(314, 198, 34, 26, "#ffffff", .9),             # cheekbone R
+    soft(270, 194, 18, 40, "#a0a0b4", .4, -12),        # nose side shadow
+    soft(286, 186, 12, 34, "#ffffff", 1, -12),         # nose bridge highlight
+    soft(274, 226, 80, 22, "#9a9ab0", .3),            # under-mustache shadow
+    soft(274, 252, 40, 26, "#a0a0b4", .35),             # chin hollow
+    soft(312, 236, 30, 20, "#ffffff", .7, 30),         # jaw rim light
+]
+mask_shade = layer("mask shade", shade, parent=head, tt=1)
+mask_matte = layer("mask matte", [grp("m", [MP, fill(rgb("#ffffff"))])], parent=head, td=True)
+
 cheek_s = anim([(0, [100, 100]), (52, [100, 100]), (70, [125, 122]), (98, [125, 122]), (126, [100, 100]), (180, [100, 100])])
 eye_s = anim([(0, [100, 100]), (52, [100, 100]), (70, [108, 66]), (98, [108, 66]), (120, [100, 115]),
               (138, [100, 100]), (180, [100, 100])])
-face += [grp("cheekL", [ell(0, 0, 32, 19), fill(rgb("#ff9db3"), 80)], tr((229, 196), (0, 0), cheek_s)),
-         grp("cheekR", [ell(0, 0, 24, 16), fill(rgb("#ff9db3"), 80)], tr((317, 190), (0, 0), cheek_s))]
+
+def emb(nm, pts, w, t=None):
+    """Embossed ink line: soft drop shadow, ink, top sheen."""
+    pth = lambda: blob(pts, False)
+    return grp(nm, [grp("drop", [pth(), stroke(rgb("#3a3a48"), w + 3, 35)], tr((1.2, 2.4))),
+                    pth(), stroke(INK, w),
+                    grp("sheen", [pth(), stroke(rgb("#8a8a9e"), max(w * .28, 1.2), 70)], tr((.6, -w * .28)))], t)
+
+face = [grp("mask seam", [MP, stroke(rgb(WH["seam"]), 2, 85, dash=(5, 4.5))], tr((272, 180), (272, 180), (90, 90))),
+        grp("cheekL", [ell(0, 0, 34, 20), rgrad_a([(0, "#ff8aa6", .9), (1, "#ff8aa6", 0)], [0, 0], [17, 0])], tr((229, 198), (0, 0), cheek_s)),
+        grp("cheekR", [ell(0, 0, 26, 17), rgrad_a([(0, "#ff8aa6", .9), (1, "#ff8aa6", 0)], [0, 0], [13, 0])], tr((317, 192), (0, 0), cheek_s))]
 for nm, pts, w in [("browL", [(218, 152), (236, 140), (260, 146)], 7.5),
                    ("browR", [(286, 142), (304, 136), (322, 146)], 7),
                    ("mustL", [(272, 214), (252, 220), (234, 216), (224, 202)], 8.5),
                    ("mustR", [(272, 214), (290, 218), (306, 212), (314, 198)], 8),
                    ("smile", [(246, 230), (274, 238), (302, 228)], 3.6),
                    ("lashL", [(256, 166), (264, 160)], 3), ("lashR", [(316, 162), (322, 156)], 2.6)]:
-    face.append(grp(nm, [blob(pts, False), stroke(INK, w)]))
-face += [grp("eyeL", [blob([(-17, 4), (0, -8), (17, 4)], False), stroke(INK, 6.5)], tr((240, 170), (0, 0), eye_s)),
-         grp("eyeR", [blob([(-14, 4), (0, -7), (14, 4)], False), stroke(INK, 6)], tr((302, 166), (0, 0), eye_s)),
-         grp("nose", [blob([(274, 178), (284, 196), (272, 204)], False), stroke(rgb("#a7a7b4"), 3)]),
-         grp("goatee", [blob([(266, 240, .3), (281, 240, .3), (274, 268, .2)]), fill(INK)])]
-mask = layer("mask", face, parent=head)
+    face.append(emb(nm, pts, w))
+face += [emb("eyeL", [(-17, 4), (0, -8), (17, 4)], 6.5, tr((240, 170), (0, 0), eye_s)),
+         emb("eyeR", [(-14, 4), (0, -7), (14, 4)], 6, tr((302, 166), (0, 0), eye_s)),
+         grp("goatee", [grp("drop", [blob([(266, 240, .3), (281, 240, .3), (274, 268, .2)]), fill(rgb("#3a3a48"), 35)], tr((1.2, 2.4))),
+                        blob([(266, 240, .3), (281, 240, .3), (274, 268, .2)]), fill(INK),
+                        grp("sheen", [blob([(272, 244), (276, 258)], False), stroke(rgb("#8a8a9e"), 1.6, 70)])])]
+mask = layer("mask features", face, parent=head)
 hood_top = layer("hood emblem", [emblem(176, 112, 20, -28)], parent=head)
-L += [mask, hood_top]
+L += [mask_base, mask_shade, mask_matte, mask, hood_top]
 
 # ---- heart (glossy, hugged)
 HP = blob(HEARTPTS)
@@ -292,7 +385,7 @@ L += [heart_base, band, heart_matte, heart_top]
 armL_p = anim([(0, [0, 0, 0]), (50, [0, 0, 0]), (70, [5, -2, 0]), (98, [5, -2, 0]), (114, [-3, 1, 0]),
                (130, [0, 0, 0]), (180, [0, 0, 0])])
 glove = blob([(-20, -6), (-8, -20), (12, -18), (22, -4), (18, 14), (0, 20), (-16, 14)])
-armL = layer("arm L", [pl_tube("arm", [(170, 296), (204, 340), (264, 344), (300, 330)], 44),
+armL = layer("arm L", [soft(250, 352, 120, 26, "#000000", .45)] + pl_limb("arm", [(168, 294), (190, 330), (230, 346), (272, 342), (300, 330)], [54, 50, 46, 44, 42]) + [
                        grp("hand", [glove, stroke(rgb(WH["edge"]), 5), glove,
                                     rgrad([(0, "#ffffff"), (.6, "#ececf1"), (1, "#a9a9b6")], [8, -12], [-20, 20]),
                                     grp("seam", [glove, stroke(rgb(WH["seam"]), 1.8, dash=(4, 4))], tr((0, 0), (0, 0), (78, 78)))],
