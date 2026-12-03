@@ -69,10 +69,10 @@ index 1ab2901..b9c978b 100644
                  RequestInfo.Empty with
 diff --git a/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
 new file mode 100644
-index 0000000..eb012b2
+index 0000000..f0727eb
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger.CommandServer/EventHandlers/LarpGiftMessageEventHandler.cs
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,69 @@
 +using System.Text.Json.Nodes;
 +using MyTelegram.Messenger.Services.LarpGram;
 +
@@ -115,7 +115,9 @@ index 0000000..eb012b2
 +            {
 +                Gift = starGift,
 +                Upgrade = e.Kind == "upgrade",
-+                Transferred = e.Kind == "transfer",
++                Transferred = e.Kind is "transfer" or "resale",
++                ResaleAmount = e.Kind != "resale" ? null
++                    : e.Ton ? new TStarsTonAmount { Amount = e.Price } : new TStarsAmount { Amount = e.Price },
 +                FromId = new TPeerUser { UserId = e.FromUserId },
 +                // owner: the upgrader posts "upgrade" into the chat with the original giver
 +                Peer = new TPeerUser { UserId = e.Kind == "upgrade" ? e.FromUserId : e.ToUserId },
@@ -330,6 +332,32 @@ index 0000000..e867d79
 +        }
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Converters/ConverterServices/UserConverterService.cs b/source/src/MyTelegram.Messenger/Converters/ConverterServices/UserConverterService.cs
+index 36590bf..750713d 100644
+--- a/source/src/MyTelegram.Messenger/Converters/ConverterServices/UserConverterService.cs
++++ b/source/src/MyTelegram.Messenger/Converters/ConverterServices/UserConverterService.cs
+@@ -16,7 +16,8 @@ public class UserConverterService(
+     IUserConverter userConverter,
+     IUserFullConverter userFullConverter,
+     IEmojiStatusConverter emojiStatusConverter,
+-    IPhotoConverter photoConverter
++    IPhotoConverter photoConverter,
++    MyTelegram.Messenger.Services.LarpGram.ILarpEmojiStatusCache larpEmojiStatusCache
+     ) : IUserConverterService, ITransientDependency
+ {
+     public async Task<ILayeredUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId, bool skipSetContactProperties = true, bool skipCheckPrivacy = true)
+@@ -244,6 +245,11 @@ public class UserConverterService(
+         }
+ 
+         user.EmojiStatus = emojiStatusConverter.ToEmojiStatus(emojiStatus);
++        // LarpGram: statuses (custom emoji / worn NFT) are stored by the auth bot
++        if (await larpEmojiStatusCache.GetAsync(userReadModel.UserId) is { } larpStatus)
++        {
++            user.EmojiStatus = larpStatus;
++        }
+         //var contactReadModel =
+         //    contactReadModels?.FirstOrDefault(p =>
+         //        p.SelfUserId == selfUserId && p.TargetUserId == userReadModel.UserId);
 diff --git a/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs b/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
 index d6c1a3e..154a7e8 100644
 --- a/source/src/MyTelegram.Messenger/Extensions/MyTelegramMessengerServerExtensions.cs
@@ -450,6 +478,136 @@ index d6c1a3e..154a7e8 100644
 +    }
  }
 \ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/GetCollectibleEmojiStatusesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/GetCollectibleEmojiStatusesHandler.cs
+index c226978..8db595e 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/GetCollectibleEmojiStatusesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/GetCollectibleEmojiStatusesHandler.cs
+@@ -1,15 +1,37 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+-/// <summary>
+-/// Obtain a list of <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses »</a> for owned <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gifts</a>.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/account.getCollectibleEmojiStatuses"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetCollectibleEmojiStatusesHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestGetCollectibleEmojiStatuses, MyTelegram.Schema.Account.IEmojiStatuses>
+-{
+-    protected override Task<MyTelegram.Schema.Account.IEmojiStatuses> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestGetCollectibleEmojiStatuses obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.Account.IEmojiStatuses>(new TEmojiStatuses { Statuses = [] });
+-    }
+-}
+\ No newline at end of file
++using MyTelegram.Messenger.Services.LarpGram;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
++/// <summary>
++/// Emoji statuses for the LarpGram NFTs the user owns (so an NFT can be worn next to the name).
++/// <para><c>See <a href="https://corefork.telegram.org/method/account.getCollectibleEmojiStatuses"/> </c></para>
++/// </summary>
++internal sealed class GetCollectibleEmojiStatusesHandler(ILarpBotClient bot)
++    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestGetCollectibleEmojiStatuses, MyTelegram.Schema.Account.IEmojiStatuses>
++{
++    protected override async Task<MyTelegram.Schema.Account.IEmojiStatuses> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestGetCollectibleEmojiStatuses obj)
++    {
++        var statuses = new TVector<IEmojiStatus>();
++        if (bot.Enabled)
++        {
++            var r = await bot.GetAsync($"api/gifts/collectibles/{input.UserId}");
++            foreach (var n in r["collectibles"]?.AsArray() ?? [])
++            {
++                var c = n!.AsObject();
++                statuses.Add(new TEmojiStatusCollectible
++                {
++                    CollectibleId = c["id"]!.GetValue<long>(),
++                    DocumentId = c["doc_id"]?.GetValue<long?>() ?? 0,
++                    Title = c["title"]?.GetValue<string>() ?? "",
++                    Slug = c["slug"]?.GetValue<string>() ?? "",
++                    PatternDocumentId = c["pattern_doc_id"]?.GetValue<long?>() ?? 0,
++                    CenterColor = c["center_color"]?.GetValue<int?>() ?? 0,
++                    EdgeColor = c["edge_color"]?.GetValue<int?>() ?? 0,
++                    PatternColor = c["pattern_color"]?.GetValue<int?>() ?? 0,
++                    TextColor = c["text_color"]?.GetValue<int?>() ?? 0,
++                });
++            }
++        }
++
++        return new MyTelegram.Schema.Account.TEmojiStatuses { Hash = 0, Statuses = statuses };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/UpdateEmojiStatusHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/UpdateEmojiStatusHandler.cs
+index 0770bc2..960a245 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/UpdateEmojiStatusHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Account/UpdateEmojiStatusHandler.cs
+@@ -1,19 +1,47 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+-/// <summary>
+-/// Set an <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>
+-/// Possible errors
+-/// Code Type Description
+-/// 400 COLLECTIBLE_INVALID The specified collectible is invalid.
+-/// 400 DOCUMENT_INVALID The specified document is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/account.updateEmojiStatus"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class UpdateEmojiStatusHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUpdateEmojiStatus, IBool>
+-{
+-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUpdateEmojiStatus obj)
+-    {
+-        return Task.FromResult<IBool>(new TBoolTrue());
+-    }
+-}
+\ No newline at end of file
++using MyTelegram.Messenger.Services.LarpGram;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
++/// <summary>
++/// Set an <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>.
++/// LarpGram: stored by the auth bot, so the status (including a worn NFT) survives restarts and is seen by everyone.
++/// <para><c>See <a href="https://corefork.telegram.org/method/account.updateEmojiStatus"/> </c></para>
++/// </summary>
++internal sealed class UpdateEmojiStatusHandler(ILarpBotClient bot, ILarpGiftService gifts, ILarpEmojiStatusCache cache)
++    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUpdateEmojiStatus, IBool>
++{
++    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUpdateEmojiStatus obj)
++    {
++        if (!bot.Enabled)
++        {
++            return new TBoolTrue();
++        }
++
++        long? documentId = null, giftId = null;
++        int? until = null;
++        switch (obj.EmojiStatus)
++        {
++            case TEmojiStatus s:
++                documentId = s.DocumentId;
++                until = s.Until;
++                break;
++            case TInputEmojiStatusCollectible c:
++                giftId = c.CollectibleId;
++                until = c.Until;
++                break;
++            case TEmojiStatusCollectible c:
++                giftId = c.CollectibleId;
++                until = c.Until;
++                break;
++        }
++
++        var r = await bot.PostAsync("api/emoji_status",
++            new { user_id = input.UserId, document_id = documentId, gift_id = giftId, until });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        cache.Invalidate();
++        return new TBoolTrue();
++    }
++}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
 index a28e271..0bb85a1 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Auth/SendCodeHandler.cs
@@ -811,10 +969,10 @@ index 8d714cd..7bc043c 100644
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
-index 0041108..13c2f66 100644
+index 0041108..c32d5e3 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
 +++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetPaymentFormHandler.cs
-@@ -1,51 +1,100 @@
+@@ -1,51 +1,121 @@
 -namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 -/// <summary>
 -/// Get a payment form
@@ -927,6 +1085,7 @@ index 0041108..13c2f66 100644
 +        // LarpGram: only internal star payments for gifts are supported.
 +        long amount;
 +        string label;
++        var currency = "XTR";
 +        switch (obj.Invoice)
 +        {
 +            case TInputInvoiceStarGift g:
@@ -955,6 +1114,26 @@ index 0041108..13c2f66 100644
 +                label = "Upgrade";
 +                break;
 +            }
++            case TInputInvoiceStarGiftResale rs:
++            {
++                // LarpGram internal NFT market: the seller's asking price
++                var r = await bot.GetAsync($"api/gifts/slug/{Uri.EscapeDataString(rs.Slug)}");
++                if (!r.Ok())
++                {
++                    gifts.Throw(r);
++                }
++
++                var price = rs.Ton ? r["gift"]!["resell_ton"]?.GetValue<long?>() : r["gift"]!["resell_stars"]?.GetValue<long?>();
++                if (price is not > 0)
++                {
++                    RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
++                }
++
++                amount = price!.Value;
++                label = r["gift"]!["unique"]?["title"]?.GetValue<string>() ?? "NFT";
++                currency = rs.Ton ? "TON" : "XTR";
++                break;
++            }
 +            default:
 +                RpcErrors.RpcErrors400.InvoiceInvalid.ThrowRpcError();
 +                return null!;
@@ -963,8 +1142,124 @@ index 0041108..13c2f66 100644
 +        return new TPaymentFormStarGift
 +        {
 +            FormId = Random.Shared.NextInt64(1, long.MaxValue),
-+            Invoice = new TInvoice { Currency = "XTR", Prices = [new TLabeledPrice { Label = label, Amount = amount }] }
++            Invoice = new TInvoice { Currency = currency, Prices = [new TLabeledPrice { Label = label, Amount = amount }] }
 +        };
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetResaleStarGiftsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetResaleStarGiftsHandler.cs
+index eca4ee2..cb59871 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetResaleStarGiftsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetResaleStarGiftsHandler.cs
+@@ -1,21 +1,89 @@
+-using MyTelegram.Schema.Payments;
+-
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// Get <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gifts</a> of a specific type currently on resale, see <a href="https://corefork.telegram.org/api/gifts#reselling-collectible-gifts">here »</a> for more info.<code>sort_by_price</code> and <code>sort_by_num</code> are mutually exclusive, if neither are set results are sorted by the unixtime (descending) when their resell price was last changed.See <a href="https://corefork.telegram.org/api/gifts#sending-gifts">here »</a> for detailed documentation on this method.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 STARGIFT_ATTRIBUTE_INVALID  
+-/// 400 STARGIFT_INVALID The passed gift is invalid.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getResaleStarGifts"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class GetResaleStarGiftsHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetResaleStarGifts, MyTelegram.Schema.Payments.IResaleStarGifts>
+-{
+-    protected override Task<MyTelegram.Schema.Payments.IResaleStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetResaleStarGifts obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.Payments.IResaleStarGifts>(new TResaleStarGifts { Chats = [], Gifts = [], Users = [] });
+-    }
+-}
+\ No newline at end of file
++using System.Text.Json.Nodes;
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++
++/// <summary>
++/// LarpGram internal NFT market: NFTs of one collection that their owners put up for sale.
++/// </summary>
++internal sealed class GetResaleStarGiftsHandler(ILarpBotClient bot, ILarpGiftService gifts, IUserConverterService userConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetResaleStarGifts, MyTelegram.Schema.Payments.IResaleStarGifts>
++{
++    // attributes of a collection change rarely: a fixed hash lets the client skip them when cached
++    private const long AttributesHash = 20261203;
++
++    protected override async Task<MyTelegram.Schema.Payments.IResaleStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetResaleStarGifts obj)
++    {
++        if (!bot.Enabled)
++        {
++            return new TResaleStarGifts { Chats = [], Gifts = [], Users = [] };
++        }
++
++        int.TryParse(obj.Offset, out var offset);
++        var limit = obj.Limit is > 0 and <= 100 ? obj.Limit : 50;
++        var sort = obj.SortByPrice ? "price" : obj.SortByNum ? "num" : "date";
++        var models = new List<long>();
++        var patterns = new List<long>();
++        var backdrops = new List<long>();
++        foreach (var a in obj.Attributes ?? [])
++        {
++            switch (a)
++            {
++                case TStarGiftAttributeIdModel m: models.Add(m.DocumentId); break;
++                case TStarGiftAttributeIdPattern p: patterns.Add(p.DocumentId); break;
++                case TStarGiftAttributeIdBackdrop b: backdrops.Add(b.BackdropId); break;
++            }
++        }
++
++        var r = await bot.GetAsync($"api/gifts/resale/{obj.GiftId}?sort={sort}&offset={offset}&limit={limit}" +
++                                   $"&models={string.Join(',', models)}&patterns={string.Join(',', patterns)}" +
++                                   $"&backdrops={string.Join(',', backdrops)}&stars_only={(obj.StarsOnly ? 1 : 0)}");
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        var list = new TVector<IStarGift>();
++        var userIds = new HashSet<long>();
++        foreach (var g in r["gifts"]?.AsArray() ?? [])
++        {
++            var gift = await gifts.ToGiftAsync(g!.AsObject());
++            if (gift is TStarGiftUnique { OwnerId: TPeerUser owner })
++            {
++                userIds.Add(owner.UserId);
++            }
++
++            list.Add(gift);
++        }
++
++        var counters = new TVector<IStarGiftAttributeCounter>();
++        foreach (var c in r["counters"]?.AsArray() ?? [])
++        {
++            var kind = c!["kind"]!.GetValue<string>();
++            IStarGiftAttributeId id = kind switch
++            {
++                "model" => new TStarGiftAttributeIdModel { DocumentId = c["doc_id"]?.GetValue<long?>() ?? 0 },
++                "pattern" => new TStarGiftAttributeIdPattern { DocumentId = c["doc_id"]?.GetValue<long?>() ?? 0 },
++                _ => new TStarGiftAttributeIdBackdrop { BackdropId = c["attr_id"]!.GetValue<int>() }
++            };
++            counters.Add(new TStarGiftAttributeCounter { Attribute = id, Count = c["count"]!.GetValue<int>() });
++        }
++
++        var result = new TResaleStarGifts
++        {
++            Count = r["count"]?.GetValue<int>() ?? list.Count,
++            Gifts = list,
++            NextOffset = r["next_offset"] is JsonValue n && n.GetValue<int?>() is { } next ? next.ToString() : null,
++            Counters = counters,
++            Chats = [],
++            Users = new TVector<IUser>(await userConverterService.GetUserListAsync(input, userIds.ToList()))
++        };
++        if (obj.AttributesHash != AttributesHash)
++        {
++            result.Attributes = await gifts.GetAttributesAsync(obj.GiftId);
++            result.AttributesHash = AttributesHash;
++        }
++
++        return result;
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
@@ -1460,10 +1755,10 @@ index 5ca0635..abfeb3f 100644
 +    }
 +}
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
-index c825068..e8e63a0 100644
+index c825068..8ec9118 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
 +++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/SendStarsFormHandler.cs
-@@ -1,41 +1,84 @@
+@@ -1,41 +1,126 @@
 -namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 -/// <summary>
 -/// Make a payment using <a href="https://corefork.telegram.org/api/stars#using-stars">Telegram Stars, see here »</a> for more info.
@@ -1581,6 +1876,48 @@ index c825068..e8e63a0 100644
 +            case TInputInvoiceStarGiftUpgrade u:
 +                await LarpGiftActions.UpgradeAsync(bot, gifts, eventBus, input.UserId, phone, u.Stargift);
 +                break;
++            case TInputInvoiceStarGiftResale rs:
++            {
++                // LarpGram internal NFT market: buy an NFT for yourself or as a gift
++                var lot = await bot.GetAsync($"api/gifts/slug/{Uri.EscapeDataString(rs.Slug)}");
++                if (!lot.Ok())
++                {
++                    gifts.Throw(lot);
++                }
++
++                var toPeer = peerHelper.GetPeer(rs.ToId, input.UserId);
++                var toType = toPeer?.PeerType ?? PeerType.Empty;
++                var toId = toType is PeerType.Self or PeerType.Empty ? input.UserId : toPeer!.PeerId;
++                if (toType is not (PeerType.Self or PeerType.User or PeerType.Empty))
++                {
++                    RpcErrors.RpcErrors400.ToIdInvalid.ThrowRpcError();
++                }
++
++                var sellerPhone = await gifts.GetPhoneAsync(lot["gift"]!["owner_id"]!.GetValue<long>());
++                var r = await bot.PostAsync("api/gifts/buy_resale", new
++                {
++                    buyer_id = input.UserId, buyer_phone = phone, gift_id = lot["gift"]!["id"]!.GetValue<long>(),
++                    seller_phone = sellerPhone, ton = rs.Ton, to_id = toId
++                });
++                if (!r.Ok())
++                {
++                    gifts.Throw(r);
++                }
++
++                var giftId = r["gift"]!["id"]!.GetValue<long>();
++                var price = r["price"]!.GetValue<long>();
++                if (toId == input.UserId)
++                {
++                    // the seller -> buyer chat shows "bought for N"
++                    await eventBus.PublishAsync(new LarpGiftMessageEvent("resale", giftId, r["seller_id"]!.GetValue<long>(), input.UserId, price, rs.Ton));
++                }
++                else
++                {
++                    await eventBus.PublishAsync(new LarpGiftMessageEvent("transfer", giftId, input.UserId, toId));
++                }
++
++                break;
++            }
 +            default:
 +                RpcErrors.RpcErrors400.InvoiceInvalid.ThrowRpcError();
 +                break;
@@ -1668,6 +2005,60 @@ index 1ff3240..e1cf18f 100644
 +        }
 +
 +        await eventBus.PublishAsync(new LarpGiftMessageEvent("transfer", giftId, input.UserId, to.PeerId));
++        return LarpGiftActions.EmptyUpdates();
++    }
++}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpdateStarGiftPriceHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpdateStarGiftPriceHandler.cs
+index 8742576..a49ac3c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpdateStarGiftPriceHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/UpdateStarGiftPriceHandler.cs
+@@ -1,19 +1,29 @@
+-namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+-/// <summary>
+-/// A <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift we own »</a> can be put up for sale on the <a href="https://telegram.org/blog/gift-marketplace-and-more">gift marketplace »</a> with this method, see <a href="https://corefork.telegram.org/api/gifts#reselling-collectible-gifts">here »</a> for more info.
+-/// Possible errors
+-/// Code Type Description
+-/// 400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.
+-/// 400 STARGIFT_NOT_FOUND The specified gift was not found.
+-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.updateStarGiftPrice"/> </c></para>
+-/// </summary>
+-/// <remarks>
+-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+-/// </remarks>
+-internal sealed class UpdateStarGiftPriceHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice, MyTelegram.Schema.IUpdates>
+-{
+-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice obj)
+-    {
+-        return Task.FromResult<MyTelegram.Schema.IUpdates>(new TUpdates { Chats = [], Updates = [], Users = [], Date = CurrentDate });
+-    }
+-}
+\ No newline at end of file
++using MyTelegram.Messenger.Services.LarpGram;
++using MyTelegram.Schema.Payments;
++
++namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
++
++/// <summary>
++/// LarpGram internal NFT market: put an NFT up for sale for stars or TON (amount 0 = take it off sale).
++/// </summary>
++internal sealed class UpdateStarGiftPriceHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice, MyTelegram.Schema.IUpdates>
++{
++    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice obj)
++    {
++        var giftId = await gifts.ResolveGiftIdAsync(input.UserId, obj.Stargift);
++        long? stars = null, ton = null;
++        switch (obj.ResellAmount)
++        {
++            case TStarsTonAmount t when t.Amount > 0: ton = t.Amount; break;
++            case TStarsAmount a when a.Amount > 0: stars = a.Amount; break;
++        }
++
++        var r = await bot.PostAsync("api/gifts/price", new { owner_id = input.UserId, gift_id = giftId, stars, ton_nano = ton });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
 +        return LarpGiftActions.EmptyUpdates();
 +    }
 +}
@@ -1932,7 +2323,7 @@ index 4962d25..085d6b1 100644
  }
 \ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
-index 21f1022..1bba62c 100644
+index 21f1022..164eaa2 100644
 --- a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
 +++ b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
 @@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Services.Impl;
@@ -1940,7 +2331,7 @@ index 21f1022..1bba62c 100644
  public partial class AppConfigHelper
  {
 -    private static int _hash = -20708172;
-+    private static int _hash = 20261203; // LarpGram: changed so clients reload the config (stargifts_blocked)
++    private static int _hash = 20261204; // LarpGram: changed so clients reload the config (stargifts_blocked)
      private static TJsonObject? _jsonValue;
      public IJSONValue GetAppConfig()
      {
@@ -1953,6 +2344,15 @@ index 21f1022..1bba62c 100644
  
                  //  
                  new TJsonObjectValue { Key = "stargifts_collection_gifts_limit", Value = new TJsonNumber { Value = 500 } },
+@@ -668,7 +668,7 @@ public partial class AppConfigHelper
+                 new TJsonObjectValue { Key = "stars_paid_reaction_amount_max", Value = new TJsonNumber { Value = 2500 } },
+ 
+                 // If false, indicates that Telegram Stars may be used in the current region; otherwise, all Star-related UI options should be hidden from the user. (boolean)
+-                new TJsonObjectValue { Key = "stars_purchase_blocked", Value = new TJsonBool { Value = true } },
++                new TJsonObjectValue { Key = "stars_purchase_blocked", Value = new TJsonBool { Value = false } },
+ 
+                 //  
+                 new TJsonObjectValue { Key = "stars_rating_learnmore_url", Value = new TJsonString { Value = "https://telegram.org/blog/telegram-stars" } },
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs
 new file mode 100644
 index 0000000..a2a5c37
@@ -2057,6 +2457,106 @@ index 0000000..97d3660
 +        return await store.FirstOrDefaultAsync(p => p.DocumentId == query.Id, cancellationToken);
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpEmojiStatusCache.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpEmojiStatusCache.cs
+new file mode 100644
+index 0000000..bbf9c5d
+--- /dev/null
++++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpEmojiStatusCache.cs
+@@ -0,0 +1,94 @@
++using System.Collections.Concurrent;
++using System.Text.Json.Nodes;
++
++namespace MyTelegram.Messenger.Services.LarpGram;
++
++/// <summary>
++/// Emoji statuses of LarpGram users (a custom emoji or a worn NFT). Stored by the auth bot,
++/// cached here and refreshed every few seconds so every server instance shows the same status.
++/// </summary>
++public interface ILarpEmojiStatusCache
++{
++    Task<IEmojiStatus?> GetAsync(long userId);
++    void Invalidate();
++}
++
++public sealed class LarpEmojiStatusCache(ILarpBotClient bot, ILogger<LarpEmojiStatusCache> logger)
++    : ILarpEmojiStatusCache, ISingletonDependency
++{
++    private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(3);
++    private volatile IReadOnlyDictionary<long, IEmojiStatus> _statuses = new Dictionary<long, IEmojiStatus>();
++    private DateTime _loadedAt = DateTime.MinValue;
++    private readonly SemaphoreSlim _lock = new(1, 1);
++
++    public void Invalidate() => _loadedAt = DateTime.MinValue;
++
++    public async Task<IEmojiStatus?> GetAsync(long userId)
++    {
++        if (!bot.Enabled)
++        {
++            return null;
++        }
++
++        if (DateTime.UtcNow - _loadedAt > Ttl && await _lock.WaitAsync(0))
++        {
++            try
++            {
++                await LoadAsync();
++            }
++            finally
++            {
++                _lock.Release();
++            }
++        }
++
++        return _statuses.TryGetValue(userId, out var s) ? s : null;
++    }
++
++    private async Task LoadAsync()
++    {
++        try
++        {
++            var r = await bot.GetAsync("api/emoji_status/all");
++            if (!r.Ok())
++            {
++                return;
++            }
++
++            var map = new Dictionary<long, IEmojiStatus>();
++            foreach (var n in r["statuses"]?.AsArray() ?? [])
++            {
++                var st = n!.AsObject();
++                var until = st["until"] is JsonValue u ? u.GetValue<int?>() : null;
++                var userId = st["user_id"]!.GetValue<long>();
++                if (st["collectible"] is JsonObject c)
++                {
++                    map[userId] = new TEmojiStatusCollectible
++                    {
++                        CollectibleId = c["id"]!.GetValue<long>(),
++                        DocumentId = c["doc_id"]?.GetValue<long?>() ?? 0,
++                        Title = c["title"]?.GetValue<string>() ?? "",
++                        Slug = c["slug"]?.GetValue<string>() ?? "",
++                        PatternDocumentId = c["pattern_doc_id"]?.GetValue<long?>() ?? 0,
++                        CenterColor = c["center_color"]?.GetValue<int?>() ?? 0,
++                        EdgeColor = c["edge_color"]?.GetValue<int?>() ?? 0,
++                        PatternColor = c["pattern_color"]?.GetValue<int?>() ?? 0,
++                        TextColor = c["text_color"]?.GetValue<int?>() ?? 0,
++                        Until = until
++                    };
++                }
++                else if (st["document_id"]?.GetValue<long?>() is { } doc)
++                {
++                    map[userId] = new TEmojiStatus { DocumentId = doc, Until = until };
++                }
++            }
++
++            _statuses = map;
++            _loadedAt = DateTime.UtcNow;
++        }
++        catch (Exception ex)
++        {
++            logger.LogWarning(ex, "LarpGram: loading emoji statuses failed");
++        }
++    }
++}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftActions.cs
 new file mode 100644
 index 0000000..eaba660
@@ -2091,7 +2591,7 @@ index 0000000..eaba660
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
 new file mode 100644
-index 0000000..34716c8
+index 0000000..5fb5f73
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftMessageEvent.cs
 @@ -0,0 +1,22 @@
@@ -2103,9 +2603,9 @@ index 0000000..34716c8
 +/// <summary>
 +/// Published by gift handlers (which run on the query server) and handled on the command server,
 +/// which posts the gift service message into the chat between <see cref="FromUserId"/> and <see cref="ToUserId"/>.
-+/// Kind: "gift" | "upgrade" | "transfer".
++/// Kind: "gift" | "upgrade" | "transfer" | "resale" (Price = stars or nanoton paid, Ton = paid in TON).
 +/// </summary>
-+public record LarpGiftMessageEvent(string Kind, long GiftId, long FromUserId, long ToUserId);
++public record LarpGiftMessageEvent(string Kind, long GiftId, long FromUserId, long ToUserId, long Price = 0, bool Ton = false);
 +
 +public class LarpGiftMessageEventSerializer : IEventDataSerializer<LarpGiftMessageEvent>, ITransientDependency
 +{
@@ -2119,10 +2619,10 @@ index 0000000..34716c8
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
 new file mode 100644
-index 0000000..f28cd66
+index 0000000..e591dc6
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,272 @@
 +using System.Text.Json.Nodes;
 +using MyTelegram.Schema.Payments;
 +
@@ -2176,6 +2676,10 @@ index 0000000..f28cd66
 +            "STARGIFT_NOT_OWNER" => RpcErrors.RpcErrors400.StargiftNotOwner,
 +            "STARGIFT_ALREADY_UPGRADED" => RpcErrors.RpcErrors400.StargiftAlreadyUpgraded,
 +            "PEER_ID_INVALID" => RpcErrors.RpcErrors400.PeerIdInvalid,
++            "STARGIFT_NOT_UNIQUE" => RpcErrors.RpcErrors400.StargiftNotUnique,
++            "STARGIFT_OWNER_INVALID" => RpcErrors.RpcErrors400.StargiftOwnerInvalid,
++            "STARGIFT_RESELL_PRICE_CHANGED" => RpcErrors.RpcErrors406.StarsFormAmountMismatch,
++            "STARGIFT_NOT_FOR_SALE" => RpcErrors.RpcErrors400.StargiftInvalid,
 +            _ => RpcErrors.RpcErrors400.StargiftInvalid
 +        };
 +        error.ThrowRpcError();
@@ -2217,6 +2721,12 @@ index 0000000..f28cd66
 +            Limited = limited,
 +            SoldOut = t["sold_out"]?.GetValue<bool>() == true,
 +        };
++        if (I(t["resale_count"]) > 0)
++        {
++            gift.AvailabilityResale = I(t["resale_count"]);
++            gift.ResellMinStars = L(t["resale_min_stars"]) > 0 ? L(t["resale_min_stars"]) : null;
++        }
++
 +        if (limited)
 +        {
 +            var total = I(t["limited_total"]);
@@ -2269,8 +2779,18 @@ index 0000000..f28cd66
 +            await ToAttributeAsync(u["pattern"]!.AsObject()),
 +            await ToAttributeAsync(u["backdrop"]!.AsObject()),
 +        };
++        TVector<IStarsAmount>? resell = null;
++        if (L(g["resell_stars"]) > 0 || L(g["resell_ton"]) > 0)
++        {
++            resell = [];
++            if (L(g["resell_stars"]) > 0) resell.Add(new TStarsAmount { Amount = L(g["resell_stars"]) });
++            if (L(g["resell_ton"]) > 0) resell.Add(new TStarsTonAmount { Amount = L(g["resell_ton"]) });
++        }
++
 +        return new TStarGiftUnique
 +        {
++            ResellAmount = resell,
++            ResaleTonOnly = resell != null && L(g["resell_stars"]) == 0,
 +            Id = L(g["id"]),
 +            GiftId = L(type["id"]),
 +            // "LarpGram" in the title marks it as an internal collectible.

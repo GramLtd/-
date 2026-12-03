@@ -58,9 +58,21 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(String(256))
 
 
+# columns added after the first release (create_all does not add columns to existing tables)
+MIGRATIONS = [
+    "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_stars INTEGER",
+    "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_ton BIGINT",
+    "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_since INTEGER",
+]
+
+
 async def init_db() -> None:
+    from sqlalchemy import text
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if conn.dialect.name == "postgresql":
+            for sql in MIGRATIONS:
+                await conn.execute(text(sql))
 
 
 async def get_setting(session, key: str, default: int) -> int:
@@ -130,3 +142,16 @@ class UserGift(Base):
     pattern_id: Mapped[int | None] = mapped_column(Integer)
     backdrop_id: Mapped[int | None] = mapped_column(Integer)
     upgraded_at: Mapped[int | None] = mapped_column(Integer)
+    # internal NFT market: asking price in stars and/or TON (nanoton); None = not for sale
+    resell_stars: Mapped[int | None] = mapped_column(Integer)
+    resell_ton: Mapped[int | None] = mapped_column(BigInteger)
+    resell_since: Mapped[int | None] = mapped_column(Integer)
+
+
+class EmojiStatus(Base):
+    """Emoji status shown next to a LarpGram user's name: a custom emoji or a worn NFT."""
+    __tablename__ = "emoji_statuses"
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)   # LarpGram user id
+    document_id: Mapped[int | None] = mapped_column(BigInteger)
+    gift_id: Mapped[int | None] = mapped_column(Integer)                 # worn NFT (user_gifts.id)
+    until: Mapped[int | None] = mapped_column(Integer)

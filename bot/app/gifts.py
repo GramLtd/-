@@ -5,7 +5,7 @@ import time
 
 from sqlalchemy import func, select
 
-from .db import GiftAttr, GiftType, Number, Session, User, UserGift
+from .db import EmojiStatus, GiftAttr, GiftType, Number, Session, User, UserGift
 from .numbers import digits
 
 
@@ -31,7 +31,9 @@ async def _gift_dict(s, g: UserGift) -> dict:
     t = await s.get(GiftType, g.gift_type_id)
     d = {"id": g.id, "type": _type_dict(t), "owner_id": g.owner_id, "from_id": g.from_id, "message": g.message,
          "name_hidden": g.name_hidden, "unsaved": g.unsaved, "converted": g.converted,
-         "prepaid_upgrade": g.prepaid_upgrade, "date": g.date, "unique": None}
+         "prepaid_upgrade": g.prepaid_upgrade, "date": g.date, "unique": None,
+         "resell_stars": g.resell_stars if g.resell_since else None,
+         "resell_ton": g.resell_ton if g.resell_since else None}
     if g.unique_num:
         d["unique"] = {"num": g.unique_num, "slug": g.slug, "upgraded_at": g.upgraded_at,
                        "total": t.upgraded, "title": t.title,
@@ -48,11 +50,24 @@ async def _wallet_user(s, phone: str) -> User:
     return await s.get(User, n.owner_id, with_for_update=True)
 
 
+async def _resale_stats(s) -> dict[int, tuple[int, int | None]]:
+    """gift type id -> (lots for sale, cheapest price in stars)"""
+    rows = await s.execute(select(UserGift.gift_type_id, func.count(), func.min(UserGift.resell_stars))
+                           .where(UserGift.resell_since.is_not(None)).group_by(UserGift.gift_type_id))
+    return {t: (n, m) for t, n, m in rows}
+
+
 async def catalog() -> list[dict]:
     async with Session() as s:
+        stats = await _resale_stats(s)
         rows = (await s.execute(select(GiftType).where(GiftType.enabled.is_(True))
                                 .order_by(GiftType.sort, GiftType.id))).scalars()
-        return [_type_dict(g) for g in rows]
+        out = []
+        for g in rows:
+            d = _type_dict(g)
+            d["resale_count"], d["resale_min_stars"] = stats.get(g.id, (0, None))
+            out.append(d)
+        return out
 
 
 async def attrs(gift_type_id: int) -> list[dict]:
@@ -156,7 +171,8 @@ async def transfer(owner_id: int, gift_id: int, to_id: int) -> dict:
             raise GiftError("STARGIFT_NOT_UNIQUE")
         if to_id == owner_id:
             raise GiftError("PEER_ID_INVALID")
-        g.from_id, g.owner_id, g.unsaved, g.date = owner_id, to_id, False, int(time.time())
+        _change_owner(g, to_id)
+        await _unwear(s, g.id)
         await s.commit()
         return await _gift_dict(s, g)
 
@@ -179,3 +195,158 @@ async def set_saved(owner_id: int, gift_id: int, unsave: bool) -> None:
         g = await _own(s, gift_id, owner_id)
         g.unsaved = unsave
         await s.commit()
+
+
+def _change_owner(g: UserGift, to_id: int) -> None:
+    g.from_id, g.owner_id, g.unsaved, g.date = g.owner_id, to_id, False, int(time.time())
+    g.resell_stars = g.resell_ton = g.resell_since = None
+
+
+async def _unwear(s, gift_id: int) -> None:
+    for st in (await s.execute(select(EmojiStatus).where(EmojiStatus.gift_id == gift_id))).scalars():
+        await s.delete(st)
+
+
+# ------------------------------------------------------------ emoji status (wearing NFTs)
+
+async def _collectible_dict(s, g: UserGift) -> dict:
+    t = await s.get(GiftType, g.gift_type_id)
+    model, pattern, backdrop = (await s.get(GiftAttr, g.model_id), await s.get(GiftAttr, g.pattern_id),
+                                await s.get(GiftAttr, g.backdrop_id))
+    return {"id": g.id, "doc_id": model.doc_id, "title": f"{t.title} #{g.unique_num}", "slug": g.slug,
+            "pattern_doc_id": pattern.doc_id, "center_color": backdrop.center_color,
+            "edge_color": backdrop.edge_color, "pattern_color": backdrop.pattern_color,
+            "text_color": backdrop.text_color}
+
+
+async def set_emoji_status(user_id: int, document_id: int | None, gift_id: int | None, until: int | None) -> None:
+    async with Session() as s:
+        st = await s.get(EmojiStatus, user_id)
+        if not document_id and not gift_id:
+            if st:
+                await s.delete(st)
+            await s.commit()
+            return
+        if gift_id:
+            g = await s.get(UserGift, gift_id)
+            if not g or g.owner_id != user_id or not g.unique_num:
+                raise GiftError("STARGIFT_NOT_OWNER")
+        if not st:
+            st = EmojiStatus(user_id=user_id)
+            s.add(st)
+        st.document_id, st.gift_id, st.until = (None if gift_id else document_id), gift_id, until or None
+        await s.commit()
+
+
+async def all_emoji_statuses() -> list[dict]:
+    now = int(time.time())
+    async with Session() as s:
+        out = []
+        for st in (await s.execute(select(EmojiStatus))).scalars().all():
+            if st.until and st.until < now:
+                continue
+            d = {"user_id": st.user_id, "until": st.until}
+            if st.gift_id:
+                g = await s.get(UserGift, st.gift_id)
+                if not g or g.owner_id != st.user_id or not g.unique_num:
+                    continue
+                d["collectible"] = await _collectible_dict(s, g)
+            else:
+                d["document_id"] = st.document_id
+            out.append(d)
+        return out
+
+
+async def collectibles_for(user_id: int) -> list[dict]:
+    async with Session() as s:
+        rows = (await s.execute(select(UserGift).where(UserGift.owner_id == user_id, UserGift.unique_num.is_not(None),
+                                                       UserGift.converted.is_(False))
+                                .order_by(UserGift.id.desc()))).scalars().all()
+        return [await _collectible_dict(s, g) for g in rows]
+
+
+# ------------------------------------------------------------ internal NFT market
+
+async def set_price(owner_id: int, gift_id: int, stars: int | None, ton_nano: int | None) -> dict:
+    """Put an NFT up for sale (stars and/or TON) or take it off sale (both None)."""
+    async with Session() as s:
+        g = await _own(s, gift_id, owner_id)
+        if not g.unique_num:
+            raise GiftError("STARGIFT_NOT_UNIQUE")
+        if stars is not None and stars < 1 or ton_nano is not None and ton_nano < 1:
+            raise GiftError("STARGIFT_RESELL_TOO_CHEAP")
+        g.resell_stars, g.resell_ton = stars, ton_nano
+        g.resell_since = int(time.time()) if (stars or ton_nano) else None
+        await s.commit()
+        return await _gift_dict(s, g)
+
+
+async def resale_list(gift_type_id: int, sort: str, offset: int, limit: int, models: list[int],
+                      patterns: list[int], backdrops: list[int], stars_only: bool = False) -> dict:
+    """NFTs of one collection that are for sale. sort: date | price | num.
+    Filters: models / patterns by sticker document id, backdrops by attribute id."""
+    async with Session() as s:
+        attrs = (await s.execute(select(GiftAttr).where(
+            (GiftAttr.gift_type_id == gift_type_id) | GiftAttr.gift_type_id.is_(None)))).scalars().all()
+        doc_to_attr = {(a.kind, a.doc_id): a.id for a in attrs if a.doc_id}
+        q = select(UserGift).where(UserGift.gift_type_id == gift_type_id, UserGift.resell_since.is_not(None))
+        if stars_only:
+            q = q.where(UserGift.resell_stars.is_not(None))
+        if models:
+            q = q.where(UserGift.model_id.in_([doc_to_attr.get(("model", d), -1) for d in models]))
+        if patterns:
+            q = q.where(UserGift.pattern_id.in_([doc_to_attr.get(("pattern", d), -1) for d in patterns]))
+        if backdrops:
+            q = q.where(UserGift.backdrop_id.in_(backdrops))
+        total = await s.scalar(select(func.count()).select_from(q.subquery()))
+        order = {"price": (UserGift.resell_stars.asc().nulls_last(), UserGift.id),
+                 "num": (UserGift.unique_num.asc(),)}.get(sort, (UserGift.resell_since.desc(), UserGift.id.desc()))
+        rows = (await s.execute(q.order_by(*order).offset(offset).limit(limit))).scalars().all()
+        # how many lots carry each attribute (shown next to the filters)
+        by_id = {a.id: a for a in attrs}
+        counts: dict[int, int] = {}
+        for row in (await s.execute(select(UserGift.model_id, UserGift.pattern_id, UserGift.backdrop_id)
+                                    .where(UserGift.gift_type_id == gift_type_id,
+                                           UserGift.resell_since.is_not(None)))).all():
+            for aid in row:
+                counts[aid] = counts.get(aid, 0) + 1
+        counters = [{"kind": by_id[aid].kind, "doc_id": by_id[aid].doc_id, "attr_id": aid, "count": n}
+                    for aid, n in counts.items() if aid in by_id]
+        return {"count": total, "gifts": [await _gift_dict(s, g) for g in rows],
+                "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+                "counters": counters}
+
+
+async def buy_resale(buyer_id: int, buyer_phone: str, gift_id: int, seller_phone: str, ton: bool,
+                     expected: int | None, to_id: int | None = None) -> dict:
+    """Buy an NFT from the market. The buyer pays the seller's asking price (stars or TON);
+    the NFT goes to to_id (the buyer, or a user the buyer gifts it to)."""
+    async with Session() as s:
+        g = await s.get(UserGift, gift_id, with_for_update=True)
+        if not g or not g.resell_since:
+            raise GiftError("STARGIFT_NOT_FOR_SALE")
+        price = g.resell_ton if ton else g.resell_stars
+        if not price:
+            raise GiftError("STARGIFT_NOT_FOR_SALE")
+        if expected is not None and expected != price:
+            raise GiftError("STARGIFT_RESELL_PRICE_CHANGED")
+        if g.owner_id == buyer_id:
+            raise GiftError("STARGIFT_OWNER_INVALID")
+        buyer = await _wallet_user(s, buyer_phone)
+        seller = await _wallet_user(s, seller_phone)
+        if ton:
+            if buyer.ton_nano < price:
+                raise GiftError("BALANCE_TOO_LOW")
+            buyer.ton_nano -= price
+            seller.ton_nano += price
+        else:
+            if buyer.stars < price:
+                raise GiftError("BALANCE_TOO_LOW")
+            buyer.stars -= price
+            seller.stars += price
+        seller_id = g.owner_id
+        _change_owner(g, to_id or buyer_id)
+        g.from_id = buyer_id if to_id and to_id != buyer_id else seller_id
+        await _unwear(s, g.id)
+        await s.commit()
+        return {"gift": await _gift_dict(s, g), "seller_id": seller_id, "price": price, "ton": ton}

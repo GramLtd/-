@@ -170,6 +170,44 @@ async def gifts_save(request, d):
 
 
 @_gift_route
+async def emoji_status_set(request, d):
+    await gifts.set_emoji_status(int(d["user_id"]), d.get("document_id") or None, d.get("gift_id") or None,
+                                 d.get("until") or None)
+    return {}
+
+
+@_gift_route
+async def emoji_status_all(request, _):
+    return {"statuses": await gifts.all_emoji_statuses()}
+
+
+@_gift_route
+async def gifts_collectibles(request, _):
+    return {"collectibles": await gifts.collectibles_for(int(request.match_info["owner_id"]))}
+
+
+@_gift_route
+async def gifts_price(request, d):
+    return {"gift": await gifts.set_price(int(d["owner_id"]), int(d["gift_id"]),
+                                          d.get("stars") or None, d.get("ton_nano") or None)}
+
+
+@_gift_route
+async def gifts_resale(request, _):
+    q = request.query
+    ids = lambda k: [int(x) for x in q.get(k, "").split(",") if x.strip().lstrip("-").isdigit()]
+    return await gifts.resale_list(int(request.match_info["type_id"]), q.get("sort", "date"),
+                                   int(q.get("offset", 0)), min(int(q.get("limit", 50)), 100),
+                                   ids("models"), ids("patterns"), ids("backdrops"), q.get("stars_only") == "1")
+
+
+@_gift_route
+async def gifts_buy_resale(request, d):
+    return await gifts.buy_resale(int(d["buyer_id"]), d["buyer_phone"], int(d["gift_id"]), d["seller_phone"],
+                                  bool(d.get("ton")), d.get("expected"), d.get("to_id") or None)
+
+
+@_gift_route
 async def gifts_admin_type(request, d):
     """Create a gift type (used by the seeding script)."""
     async with Session() as s:
@@ -237,6 +275,12 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/gifts/transfer", gifts_transfer)
     app.router.add_post("/api/gifts/convert", gifts_convert)
     app.router.add_post("/api/gifts/save", gifts_save)
+    app.router.add_post("/api/gifts/price", gifts_price)
+    app.router.add_get("/api/gifts/resale/{type_id}", gifts_resale)
+    app.router.add_post("/api/gifts/buy_resale", gifts_buy_resale)
+    app.router.add_get("/api/gifts/collectibles/{owner_id}", gifts_collectibles)
+    app.router.add_post("/api/emoji_status", emoji_status_set)
+    app.router.add_get("/api/emoji_status/all", emoji_status_all)
     app.router.add_post("/api/gifts/admin/type", gifts_admin_type)
     app.router.add_post("/api/gifts/admin/attr", gifts_admin_attr)
     app.router.add_post("/api/admin/system_number", admin_system_number)
