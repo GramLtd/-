@@ -2524,7 +2524,7 @@ index 4962d25..085d6b1 100644
  }
 \ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
-index 21f1022..164eaa2 100644
+index 21f1022..f4112ba 100644
 --- a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
 +++ b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
 @@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Services.Impl;
@@ -2532,11 +2532,24 @@ index 21f1022..164eaa2 100644
  public partial class AppConfigHelper
  {
 -    private static int _hash = -20708172;
-+    private static int _hash = 20261204; // LarpGram: changed so clients reload the config (stargifts_blocked)
++    private static int _hash = 20261205; // LarpGram: changed so clients reload the config (no freeze keys)
      private static TJsonObject? _jsonValue;
      public IJSONValue GetAppConfig()
      {
-@@ -604,7 +604,7 @@ public partial class AppConfigHelper
+@@ -341,12 +341,6 @@ public partial class AppConfigHelper
+                     }
+                 },
+ 
+-                //  
+-                new TJsonObjectValue { Key = "freeze_since_date", Value = new TJsonNumber { Value = 0 } },
+-
+-                //  
+-                new TJsonObjectValue { Key = "freeze_until_date", Value = new TJsonNumber { Value = 0 } },
+-
+                 // Specifies the name of the service providing GIF search through gif_search_username (string)
+                 new TJsonObjectValue { Key = "gif_search_branding", Value = new TJsonString { Value = "tenor" } },
+ 
+@@ -604,7 +598,7 @@ public partial class AppConfigHelper
                  new TJsonObjectValue { Key = "sponsored_links_inapp_allow", Value = new TJsonBool { Value = false } },
  
                  // If true, gifts » must be disabled. (boolean)
@@ -2545,7 +2558,7 @@ index 21f1022..164eaa2 100644
  
                  //  
                  new TJsonObjectValue { Key = "stargifts_collection_gifts_limit", Value = new TJsonNumber { Value = 500 } },
-@@ -668,7 +668,7 @@ public partial class AppConfigHelper
+@@ -668,7 +662,7 @@ public partial class AppConfigHelper
                  new TJsonObjectValue { Key = "stars_paid_reaction_amount_max", Value = new TJsonNumber { Value = 2500 } },
  
                  // If false, indicates that Telegram Stars may be used in the current region; otherwise, all Star-related UI options should be hidden from the user. (boolean)
