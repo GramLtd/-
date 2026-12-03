@@ -31,7 +31,7 @@ async def _gift_dict(s, g: UserGift) -> dict:
     t = await s.get(GiftType, g.gift_type_id)
     d = {"id": g.id, "type": _type_dict(t), "owner_id": g.owner_id, "from_id": g.from_id, "message": g.message,
          "name_hidden": g.name_hidden, "unsaved": g.unsaved, "converted": g.converted,
-         "prepaid_upgrade": g.prepaid_upgrade, "date": g.date, "unique": None,
+         "prepaid_upgrade": g.prepaid_upgrade, "date": g.date, "unique": None, "pinned": bool(g.pinned),
          "resell_stars": g.resell_stars if g.resell_since else None,
          "resell_ton": g.resell_ton if g.resell_since else None}
     if g.unique_num:
@@ -120,7 +120,8 @@ async def list_for(owner_id: int, viewer_id: int, offset: int, limit: int) -> di
         if viewer_id != owner_id:
             q = q.where(UserGift.unsaved.is_(False))
         total = await s.scalar(select(func.count()).select_from(q.subquery()))
-        rows = (await s.execute(q.order_by(UserGift.id.desc()).offset(offset).limit(limit))).scalars().all()
+        order = (UserGift.pinned.is_(None), UserGift.pinned, UserGift.id.desc())
+        rows = (await s.execute(q.order_by(*order).offset(offset).limit(limit))).scalars().all()
         return {"count": total, "gifts": [await _gift_dict(s, g) for g in rows],
                 "next_offset": offset + len(rows) if offset + len(rows) < total else None}
 
@@ -194,12 +195,32 @@ async def set_saved(owner_id: int, gift_id: int, unsave: bool) -> None:
     async with Session() as s:
         g = await _own(s, gift_id, owner_id)
         g.unsaved = unsave
+        if unsave:
+            g.pinned = None
+        await s.commit()
+
+
+PIN_LIMIT = 6
+
+
+async def set_pinned(owner_id: int, gift_ids: list[int]) -> None:
+    """Replace the owner's pinned gifts with gift_ids, in that order."""
+    if len(gift_ids) > PIN_LIMIT:
+        raise GiftError("STARGIFT_PINS_TOO_MUCH")
+    async with Session() as s:
+        chosen = [await _own(s, gid, owner_id) for gid in gift_ids]
+        for g in (await s.execute(select(UserGift).where(UserGift.owner_id == owner_id,
+                                                          UserGift.pinned.is_not(None)))).scalars():
+            g.pinned = None
+        for i, g in enumerate(chosen, 1):
+            g.pinned, g.unsaved = i, False
         await s.commit()
 
 
 def _change_owner(g: UserGift, to_id: int) -> None:
     g.from_id, g.owner_id, g.unsaved, g.date = g.owner_id, to_id, False, int(time.time())
     g.resell_stars = g.resell_ton = g.resell_since = None
+    g.pinned = None
 
 
 async def _unwear(s, gift_id: int) -> None:

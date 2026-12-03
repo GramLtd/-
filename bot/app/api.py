@@ -170,6 +170,12 @@ async def gifts_save(request, d):
 
 
 @_gift_route
+async def gifts_pin(request, d):
+    await gifts.set_pinned(int(d["owner_id"]), [int(x) for x in d.get("gift_ids") or []])
+    return {}
+
+
+@_gift_route
 async def emoji_status_set(request, d):
     await gifts.set_emoji_status(int(d["user_id"]), d.get("document_id") or None, d.get("gift_id") or None,
                                  d.get("until") or None)
@@ -288,6 +294,7 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/gifts/transfer", gifts_transfer)
     app.router.add_post("/api/gifts/convert", gifts_convert)
     app.router.add_post("/api/gifts/save", gifts_save)
+    app.router.add_post("/api/gifts/pin", gifts_pin)
     app.router.add_post("/api/gifts/price", gifts_price)
     app.router.add_get("/api/gifts/resale/{type_id}", gifts_resale)
     app.router.add_post("/api/gifts/buy_resale", gifts_buy_resale)

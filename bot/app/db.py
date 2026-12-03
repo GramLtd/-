@@ -63,6 +63,7 @@ MIGRATIONS = [
     "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_stars INTEGER",
     "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_ton BIGINT",
     "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS resell_since INTEGER",
+    "ALTER TABLE user_gifts ADD COLUMN IF NOT EXISTS pinned INTEGER",
 ]
 
 
@@ -146,6 +147,7 @@ class UserGift(Base):
     resell_stars: Mapped[int | None] = mapped_column(Integer)
     resell_ton: Mapped[int | None] = mapped_column(BigInteger)
     resell_since: Mapped[int | None] = mapped_column(Integer)
+    pinned: Mapped[int | None] = mapped_column(Integer)            # order on the profile top, 1 = first
 
 
 class EmojiStatus(Base):

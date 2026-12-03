@@ -1108,6 +1108,286 @@ index a28e271..0bb85a1 100644
 +    }
  }
 \ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Contacts/GetSavedHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Contacts/GetSavedHandler.cs
+index 2720cbc..3d93679 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Contacts/GetSavedHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Contacts/GetSavedHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetSavedHandler : RpcResultObjectHandler<MyTelegram.Schema
+ {
+     protected override Task<TVector<MyTelegram.Schema.ISavedContact>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestGetSaved obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult(new TVector<MyTelegram.Schema.ISavedContact>());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetDeepLinkInfoHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetDeepLinkInfoHandler.cs
+index 3d946eb..7fad8ef 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetDeepLinkInfoHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetDeepLinkInfoHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetDeepLinkInfoHandler : RpcResultObjectHandler<MyTelegram
+ {
+     protected override Task<MyTelegram.Schema.Help.IDeepLinkInfo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestGetDeepLinkInfo obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Help.IDeepLinkInfo>(new MyTelegram.Schema.Help.TDeepLinkInfoEmpty());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetPassportConfigHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetPassportConfigHandler.cs
+index 4545105..e346e49 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetPassportConfigHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetPassportConfigHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetPassportConfigHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<MyTelegram.Schema.Help.IPassportConfig> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestGetPassportConfig obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Help.IPassportConfig>(new MyTelegram.Schema.Help.TPassportConfigNotModified());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetUserInfoHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetUserInfoHandler.cs
+index 12a8105..68b9f78 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetUserInfoHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Help/GetUserInfoHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class GetUserInfoHandler : RpcResultObjectHandler<MyTelegram.Sch
+ {
+     protected override Task<MyTelegram.Schema.Help.IUserInfo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestGetUserInfo obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Help.IUserInfo>(new MyTelegram.Schema.Help.TUserInfoEmpty());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/FaveStickerHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/FaveStickerHandler.cs
+index 1990fd3..121932b 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/FaveStickerHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/FaveStickerHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class FaveStickerHandler : RpcResultObjectHandler<MyTelegram.Sch
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestFaveSticker obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolTrue());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetChatsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetChatsHandler.cs
+index c5713f5..b58cf63 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetChatsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetChatsHandler.cs
+@@ -14,6 +14,7 @@ internal sealed class GetChatsHandler : RpcResultObjectHandler<MyTelegram.Schema
+ {
+     protected override Task<MyTelegram.Schema.Messages.IChats> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetChats obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IChats>(new MyTelegram.Schema.Messages.TChats { Chats = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetMyStickersHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetMyStickersHandler.cs
+index 983ad14..ab8b65c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetMyStickersHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetMyStickersHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetMyStickersHandler : RpcResultObjectHandler<MyTelegram.S
+ {
+     protected override Task<MyTelegram.Schema.Messages.IMyStickers> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetMyStickers obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IMyStickers>(new MyTelegram.Schema.Messages.TMyStickers { Count = 0, Sets = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOldFeaturedStickersHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOldFeaturedStickersHandler.cs
+index 1e38f4c..1cde58c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOldFeaturedStickersHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOldFeaturedStickersHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetOldFeaturedStickersHandler : RpcResultObjectHandler<MyT
+ {
+     protected override Task<MyTelegram.Schema.Messages.IFeaturedStickers> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetOldFeaturedStickers obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IFeaturedStickers>(new MyTelegram.Schema.Messages.TFeaturedStickers { Hash = 0, Count = 0, Sets = [], Unread = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOnlinesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOnlinesHandler.cs
+index bdde869..9c524a3 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOnlinesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetOnlinesHandler.cs
+@@ -15,6 +15,7 @@ internal sealed class GetOnlinesHandler : RpcResultObjectHandler<MyTelegram.Sche
+ {
+     protected override Task<MyTelegram.Schema.IChatOnlines> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetOnlines obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.IChatOnlines>(new TChatOnlines { Onlines = 0 });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetScheduledMessagesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetScheduledMessagesHandler.cs
+index 6053655..a69d698 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetScheduledMessagesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetScheduledMessagesHandler.cs
+@@ -15,6 +15,7 @@ internal sealed class GetScheduledMessagesHandler : RpcResultObjectHandler<MyTel
+ {
+     protected override Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetScheduledMessages obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IMessages>(new MyTelegram.Schema.Messages.TMessages { Messages = [], Topics = [], Chats = [], Users = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetSplitRangesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetSplitRangesHandler.cs
+index 821d81c..5c6b8a4 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetSplitRangesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetSplitRangesHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetSplitRangesHandler : RpcResultObjectHandler<MyTelegram.
+ {
+     protected override Task<TVector<MyTelegram.Schema.IMessageRange>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetSplitRanges obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult(new TVector<MyTelegram.Schema.IMessageRange>());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadMentionsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadMentionsHandler.cs
+index c15ae14..d75daf1 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadMentionsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadMentionsHandler.cs
+@@ -16,6 +16,7 @@ internal sealed class GetUnreadMentionsHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetUnreadMentions obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IMessages>(new MyTelegram.Schema.Messages.TMessages { Messages = [], Topics = [], Chats = [], Users = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadPollVotesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadPollVotesHandler.cs
+index 0915bd2..83d24bd 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadPollVotesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetUnreadPollVotesHandler.cs
+@@ -11,7 +11,8 @@ internal sealed class GetUnreadPollVotesHandler : RpcResultObjectHandler<MyTeleg
+ {
+     protected override Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetUnreadPollVotes obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IMessages>(new MyTelegram.Schema.Messages.TMessages { Messages = [], Topics = [], Chats = [], Users = [] });
+     }
+ }
+ 
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/InstallStickerSetHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/InstallStickerSetHandler.cs
+index f3329a9..e76ccbe 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/InstallStickerSetHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/InstallStickerSetHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class InstallStickerSetHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<MyTelegram.Schema.Messages.IStickerSetInstallResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestInstallStickerSet obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IStickerSetInstallResult>(new MyTelegram.Schema.Messages.TStickerSetInstallResultSuccess());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/ReportMusicListenHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/ReportMusicListenHandler.cs
+index 7be1432..9076c76 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/ReportMusicListenHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/ReportMusicListenHandler.cs
+@@ -11,7 +11,8 @@ internal sealed class ReportMusicListenHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestReportMusicListen obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolTrue());
+     }
+ }
+ 
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SaveRecentStickerHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SaveRecentStickerHandler.cs
+index a9bd678..0212ad3 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SaveRecentStickerHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SaveRecentStickerHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class SaveRecentStickerHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSaveRecentSticker obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolTrue());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchCustomEmojiHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchCustomEmojiHandler.cs
+index 95a06a0..14a12b5 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchCustomEmojiHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchCustomEmojiHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class SearchCustomEmojiHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<MyTelegram.Schema.IEmojiList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSearchCustomEmoji obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.IEmojiList>(new TEmojiList { Hash = 0, DocumentId = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchEmojiStickerSetsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchEmojiStickerSetsHandler.cs
+index 9ec4d23..0fbcd63 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchEmojiStickerSetsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchEmojiStickerSetsHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class SearchEmojiStickerSetsHandler : RpcResultObjectHandler<MyT
+ {
+     protected override Task<MyTelegram.Schema.Messages.IFoundStickerSets> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSearchEmojiStickerSets obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IFoundStickerSets>(new MyTelegram.Schema.Messages.TFoundStickerSets { Hash = 0, Sets = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchStickerSetsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchStickerSetsHandler.cs
+index 07e5350..f726e0e 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchStickerSetsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SearchStickerSetsHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class SearchStickerSetsHandler : RpcResultObjectHandler<MyTelegr
+ {
+     protected override Task<MyTelegram.Schema.Messages.IFoundStickerSets> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSearchStickerSets obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Messages.IFoundStickerSets>(new MyTelegram.Schema.Messages.TFoundStickerSets { Hash = 0, Sets = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/CanPurchaseStoreHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/CanPurchaseStoreHandler.cs
+index 5e80abd..fd0a7ea 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/CanPurchaseStoreHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/CanPurchaseStoreHandler.cs
+@@ -14,6 +14,7 @@ internal sealed class CanPurchaseStoreHandler : RpcResultObjectHandler<MyTelegra
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestCanPurchaseStore obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolFalse());
+     }
+ }
+\ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs
 index 8d714cd..7bc043c 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ConvertStarGiftHandler.cs
@@ -1463,6 +1743,20 @@ index eca4ee2..cb59871 100644
 +        return result;
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedInfoHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedInfoHandler.cs
+index 50cf98f..ef0c264 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedInfoHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedInfoHandler.cs
+@@ -10,6 +10,7 @@ internal sealed class GetSavedInfoHandler : RpcResultObjectHandler<MyTelegram.Sc
+ {
+     protected override Task<MyTelegram.Schema.Payments.ISavedInfo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedInfo obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Payments.ISavedInfo>(new MyTelegram.Schema.Payments.TSavedInfo());
+     }
+ }
+\ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
 index 6a57e71..183cfcb 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/GetSavedStarGiftHandler.cs
@@ -2128,6 +2422,64 @@ index c825068..8ec9118 100644
 +        return new TPaymentResult { Updates = LarpGiftActions.EmptyUpdates() };
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleChatStarGiftNotificationsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleChatStarGiftNotificationsHandler.cs
+index 955b69f..4fe7f0b 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleChatStarGiftNotificationsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleChatStarGiftNotificationsHandler.cs
+@@ -13,6 +13,7 @@ internal sealed class ToggleChatStarGiftNotificationsHandler : RpcResultObjectHa
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestToggleChatStarGiftNotifications obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolTrue());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleStarGiftsPinnedToTopHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleStarGiftsPinnedToTopHandler.cs
+index f6f8a28..eae5744 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleStarGiftsPinnedToTopHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/ToggleStarGiftsPinnedToTopHandler.cs
+@@ -1,3 +1,5 @@
++using MyTelegram.Messenger.Services.LarpGram;
++
+ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <summary>
+ /// Pins a received gift on top of the profile of the user or owned channels by using <a href="https://corefork.telegram.org/method/payments.toggleStarGiftsPinnedToTop">payments.toggleStarGiftsPinnedToTop</a>.
+@@ -9,10 +11,29 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+ /// <remarks>
+ /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+ /// </remarks>
+-internal sealed class ToggleStarGiftsPinnedToTopHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop, IBool>
++internal sealed class ToggleStarGiftsPinnedToTopHandler(ILarpBotClient bot, ILarpGiftService gifts) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop, IBool>
+ {
+-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop obj)
++    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: only the user's own profile has gifts (no channel gifts)
++        if (obj.Peer is not (TInputPeerSelf or TInputPeerUser) ||
++            obj.Peer is TInputPeerUser u && u.UserId != input.UserId)
++        {
++            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
++        }
++
++        var ids = new List<long>();
++        foreach (var g in obj.Stargift)
++        {
++            ids.Add(await gifts.ResolveGiftIdAsync(input.UserId, g));
++        }
++
++        var r = await bot.PostAsync("api/gifts/pin", new { owner_id = input.UserId, gift_ids = ids });
++        if (!r.Ok())
++        {
++            gifts.Throw(r);
++        }
++
++        return new TBoolTrue();
+     }
+ }
+\ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
 index 1ff3240..e1cf18f 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Payments/TransferStarGiftHandler.cs
@@ -2322,6 +2674,76 @@ index 8d38407..1b01331 100644
 +        return LarpGiftActions.EmptyUpdates();
 +    }
 +}
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/DeleteStoriesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/DeleteStoriesHandler.cs
+index cc7bbd7..0744aa9 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/DeleteStoriesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/DeleteStoriesHandler.cs
+@@ -17,6 +17,7 @@ internal sealed class DeleteStoriesHandler : RpcResultObjectHandler<MyTelegram.S
+ {
+     protected override Task<TVector<int>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stories.RequestDeleteStories obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult(new TVector<int>(obj.Id));
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesByIDHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesByIDHandler.cs
+index ddf9341..7c3f05c 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesByIDHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesByIDHandler.cs
+@@ -18,6 +18,7 @@ internal sealed class GetStoriesByIDHandler : RpcResultObjectHandler<MyTelegram.
+ {
+     protected override Task<MyTelegram.Schema.Stories.IStories> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stories.RequestGetStoriesByID obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Stories.IStories>(new MyTelegram.Schema.Stories.TStories { Count = 0, Stories = [], Chats = [], Users = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesViewsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesViewsHandler.cs
+index c18b915..c77e762 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesViewsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/GetStoriesViewsHandler.cs
+@@ -16,6 +16,7 @@ internal sealed class GetStoriesViewsHandler : RpcResultObjectHandler<MyTelegram
+ {
+     protected override Task<MyTelegram.Schema.Stories.IStoryViews> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stories.RequestGetStoriesViews obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<MyTelegram.Schema.Stories.IStoryViews>(new MyTelegram.Schema.Stories.TStoryViews { Views = [], Users = [] });
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/IncrementStoryViewsHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/IncrementStoryViewsHandler.cs
+index 1707ee1..cd8a424 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/IncrementStoryViewsHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/IncrementStoryViewsHandler.cs
+@@ -14,6 +14,7 @@ internal sealed class IncrementStoryViewsHandler : RpcResultObjectHandler<MyTele
+ {
+     protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stories.RequestIncrementStoryViews obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult<IBool>(new TBoolTrue());
+     }
+ }
+\ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/ReadStoriesHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/ReadStoriesHandler.cs
+index 2cd5ded..ab867fd 100644
+--- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/ReadStoriesHandler.cs
++++ b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Stories/ReadStoriesHandler.cs
+@@ -15,6 +15,7 @@ internal sealed class ReadStoriesHandler : RpcResultObjectHandler<MyTelegram.Sch
+ {
+     protected override Task<TVector<int>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stories.RequestReadStories obj)
+     {
+-        throw new NotImplementedException();
++        // LarpGram: answer like Telegram does for an account without this data
++        return Task.FromResult(new TVector<int>());
+     }
+ }
+\ No newline at end of file
 diff --git a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs b/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs
 index 4962d25..085d6b1 100644
 --- a/source/src/MyTelegram.Messenger/Handlers/LatestLayer/Users/GetFullUserHandler.cs
@@ -2833,10 +3255,10 @@ index 0000000..5fb5f73
 +}
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
 new file mode 100644
-index 0000000..e591dc6
+index 0000000..a9f8010
 --- /dev/null
 +++ b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpGiftService.cs
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,274 @@
 +using System.Text.Json.Nodes;
 +using MyTelegram.Schema.Payments;
 +
@@ -2894,6 +3316,7 @@ index 0000000..e591dc6
 +            "STARGIFT_OWNER_INVALID" => RpcErrors.RpcErrors400.StargiftOwnerInvalid,
 +            "STARGIFT_RESELL_PRICE_CHANGED" => RpcErrors.RpcErrors406.StarsFormAmountMismatch,
 +            "STARGIFT_NOT_FOR_SALE" => RpcErrors.RpcErrors400.StargiftInvalid,
++            "STARGIFT_PINS_TOO_MUCH" => new RpcError(400, "STARGIFT_PINS_TOO_MUCH"),
 +            _ => RpcErrors.RpcErrors400.StargiftInvalid
 +        };
 +        error.ThrowRpcError();
@@ -3032,6 +3455,7 @@ index 0000000..e591dc6
 +            MsgId = ToMsgId(giftId),
 +            NameHidden = nameHidden,
 +            Unsaved = g["unsaved"]?.GetValue<bool>() == true,
++            PinnedToTop = g["pinned"]?.GetValue<bool>() == true,
 +            FromId = g["from_id"] is JsonValue f && (!nameHidden || isOwner) && f.GetValue<long?>() is > 0 and var fromId
 +                ? UserPeer(fromId) : null,
 +            Message = string.IsNullOrEmpty(S(g["message"])) ? null : new TTextWithEntities { Text = S(g["message"]), Entities = [] },

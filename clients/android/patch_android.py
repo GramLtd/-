@@ -150,6 +150,15 @@ def patch_wallet_rows(src: Path):
         literal=True)
 
 
+def patch_profile_gifts(src: Path):
+    # Pinned NFTs around the profile avatar: draw the first frame, do not play the animation
+    p = src / "TMessagesProj/src/main/java/org/telegram/ui/Stars/ProfileGiftsView.java"
+    for arg in ("g.document", "g.documentId"):
+        sub(p, f"AnimatedEmojiDrawable.make(currentAccount, AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, {arg})",
+            f"AnimatedEmojiDrawable.make(currentAccount, AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_STATIC, {arg})",
+            literal=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("src", type=Path)
@@ -166,6 +175,7 @@ def main():
     patch_branding(a.src, a.icon)
     patch_features(a.src)
     patch_wallet_rows(a.src)
+    patch_profile_gifts(a.src)
     print(f"patched for {a.host}, key fingerprint {hex(fingerprint(pem))}")
 
 
