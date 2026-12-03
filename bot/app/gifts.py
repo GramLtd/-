@@ -2,10 +2,12 @@
 import random
 import re
 import time
+import zlib
 
 from sqlalchemy import func, select
 
-from .db import EmojiStatus, GiftAttr, GiftType, Number, Session, StarsTx, User, UserGift, add_tx
+from .db import (EmojiStatus, GiftAttr, GiftCollection, GiftCollectionItem, GiftType, Number, Session, StarsTx, User,
+                 UserGift, add_tx)
 from .numbers import digits
 
 
@@ -116,13 +118,34 @@ async def get_by_slug(slug: str) -> dict:
         return await _gift_dict(s, g)
 
 
-async def list_for(owner_id: int, viewer_id: int, offset: int, limit: int) -> dict:
+async def list_for(owner_id: int, viewer_id: int, offset: int, limit: int, collection_id: int | None = None,
+                   exclude: set[str] = frozenset(), by_value: bool = False) -> dict:
+    """exclude: unsaved, saved, unique, unlimited, upgradable, unupgradable"""
     async with Session() as s:
         q = select(UserGift).where(UserGift.owner_id == owner_id, UserGift.converted.is_(False))
         if viewer_id != owner_id:
             q = q.where(UserGift.unsaved.is_(False))
-        total = await s.scalar(select(func.count()).select_from(q.subquery()))
+        if "unsaved" in exclude:
+            q = q.where(UserGift.unsaved.is_(False))
+        if "saved" in exclude:
+            q = q.where(UserGift.unsaved.is_(True))
+        if "unique" in exclude:
+            q = q.where(UserGift.unique_num.is_(None))
+        if "unlimited" in exclude:
+            q = q.where(UserGift.unique_num.is_not(None))
+        if "upgradable" in exclude or "unupgradable" in exclude:
+            can = (UserGift.unique_num.is_(None)) & UserGift.gift_type_id.in_(
+                select(GiftType.id).where(GiftType.upgrade_stars > 0))
+            q = q.where(~can if "upgradable" in exclude else can)
         order = (UserGift.pinned.is_(None), UserGift.pinned, UserGift.id.desc())
+        if collection_id:
+            q = q.join(GiftCollectionItem, (GiftCollectionItem.gift_id == UserGift.id)
+                       & (GiftCollectionItem.collection_id == collection_id))
+            order = (GiftCollectionItem.pos, UserGift.id.desc())
+        elif by_value:
+            q = q.join(GiftType, GiftType.id == UserGift.gift_type_id)
+            order = (UserGift.unique_num.is_(None), GiftType.stars.desc(), UserGift.id.desc())
+        total = await s.scalar(select(func.count()).select_from(q.subquery()))
         rows = (await s.execute(q.order_by(*order).offset(offset).limit(limit))).scalars().all()
         return {"count": total, "gifts": [await _gift_dict(s, g) for g in rows],
                 "next_offset": offset + len(rows) if offset + len(rows) < total else None}
@@ -408,3 +431,112 @@ async def history(phone: str, ton: bool, direction: str, offset: int, limit: int
                           "gift": await _gift_dict(s, g) if g and not g.converted else None})
         return {"balance": u.ton_nano if ton else u.stars, "items": items,
                 "next_offset": offset + limit if more else None}
+
+
+# ------------------------------------------------------------ gift collections (profile Gifts tab)
+
+COLLECTIONS_LIMIT = 30
+
+
+async def _items(s, c: GiftCollection) -> list[UserGift]:
+    """Gifts of the collection the owner still has, in order."""
+    rows = await s.execute(select(UserGift).join(GiftCollectionItem, GiftCollectionItem.gift_id == UserGift.id)
+                           .where(GiftCollectionItem.collection_id == c.id, UserGift.owner_id == c.owner_id,
+                                  UserGift.converted.is_(False))
+                           .order_by(GiftCollectionItem.pos, UserGift.id.desc()))
+    return list(rows.scalars())
+
+
+async def _collection_dict(s, c: GiftCollection, viewer_id: int) -> dict:
+    items = [g for g in await _items(s, c) if viewer_id == c.owner_id or not g.unsaved]
+    icon = None
+    if items:
+        g = items[0]
+        icon = (await s.get(GiftAttr, g.model_id)).doc_id if g.unique_num else (await s.get(GiftType, g.gift_type_id)).doc_id
+    return {"id": c.id, "title": c.title, "count": len(items), "icon_doc": icon,
+            "hash": zlib.crc32(f"{c.title}|{[g.id for g in items]}".encode())}
+
+
+async def collections(owner_id: int, viewer_id: int) -> list[dict]:
+    async with Session() as s:
+        rows = (await s.execute(select(GiftCollection).where(GiftCollection.owner_id == owner_id)
+                                .order_by(GiftCollection.sort, GiftCollection.id))).scalars().all()
+        return [await _collection_dict(s, c, viewer_id) for c in rows]
+
+
+async def _own_collection(s, owner_id: int, cid: int) -> GiftCollection:
+    c = await s.get(GiftCollection, cid, with_for_update=True)
+    if not c or c.owner_id != owner_id:
+        raise GiftError("COLLECTION_INVALID")
+    return c
+
+
+async def _add_items(s, c: GiftCollection, gift_ids: list[int]) -> None:
+    have = {i.gift_id: i for i in (await s.execute(select(GiftCollectionItem).where(
+        GiftCollectionItem.collection_id == c.id))).scalars()}
+    pos = max((i.pos for i in have.values()), default=0)
+    for gid in gift_ids:
+        await _own(s, gid, c.owner_id)
+        if gid not in have:
+            pos += 1
+            s.add(GiftCollectionItem(collection_id=c.id, gift_id=gid, pos=pos))
+
+
+async def collection_create(owner_id: int, title: str, gift_ids: list[int]) -> dict:
+    title = (title or "").strip()[:64]
+    if not title:
+        raise GiftError("COLLECTION_TITLE_EMPTY")
+    async with Session() as s:
+        n = await s.scalar(select(func.count()).where(GiftCollection.owner_id == owner_id))
+        if n >= COLLECTIONS_LIMIT:
+            raise GiftError("COLLECTIONS_TOO_MANY")
+        c = GiftCollection(owner_id=owner_id, title=title, sort=n + 1)
+        s.add(c)
+        await s.flush()
+        await _add_items(s, c, gift_ids)
+        await s.commit()
+        return await _collection_dict(s, c, owner_id)
+
+
+async def collection_update(owner_id: int, cid: int, title: str | None, delete_ids: list[int], add_ids: list[int],
+                            order_ids: list[int]) -> dict:
+    async with Session() as s:
+        c = await _own_collection(s, owner_id, cid)
+        if title is not None:
+            if not title.strip():
+                raise GiftError("COLLECTION_TITLE_EMPTY")
+            c.title = title.strip()[:64]
+        if delete_ids:
+            for i in (await s.execute(select(GiftCollectionItem).where(
+                    GiftCollectionItem.collection_id == c.id, GiftCollectionItem.gift_id.in_(delete_ids)))).scalars():
+                await s.delete(i)
+        if add_ids:
+            await _add_items(s, c, add_ids)
+        if order_ids:
+            await s.flush()
+            items = {i.gift_id: i for i in (await s.execute(select(GiftCollectionItem).where(
+                GiftCollectionItem.collection_id == c.id))).scalars()}
+            for p, gid in enumerate(order_ids, 1):
+                if gid in items:
+                    items[gid].pos = p
+        await s.commit()
+        return await _collection_dict(s, c, owner_id)
+
+
+async def collection_delete(owner_id: int, cid: int) -> None:
+    async with Session() as s:
+        c = await _own_collection(s, owner_id, cid)
+        for i in (await s.execute(select(GiftCollectionItem).where(GiftCollectionItem.collection_id == c.id))).scalars():
+            await s.delete(i)
+        await s.delete(c)
+        await s.commit()
+
+
+async def collections_reorder(owner_id: int, order: list[int]) -> None:
+    async with Session() as s:
+        rows = {c.id: c for c in (await s.execute(select(GiftCollection).where(
+            GiftCollection.owner_id == owner_id))).scalars()}
+        for p, cid in enumerate(order, 1):
+            if cid in rows:
+                rows[cid].sort = p
+        await s.commit()

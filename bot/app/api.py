@@ -146,7 +146,42 @@ async def gifts_slug(request, _):
 async def gifts_list(request, _):
     q = request.query
     return await gifts.list_for(int(request.match_info["owner_id"]), int(q.get("viewer", 0)),
-                                int(q.get("offset", 0)), min(int(q.get("limit", 50)), 100))
+                                int(q.get("offset", 0)), min(int(q.get("limit", 50)), 100),
+                                int(q.get("collection", 0)) or None,
+                                {x for x in q.get("exclude", "").split(",") if x}, q.get("by_value") == "1")
+
+
+@_gift_route
+async def gift_collections(request, _):
+    q = request.query
+    return {"collections": await gifts.collections(int(request.match_info["owner_id"]), int(q.get("viewer", 0)))}
+
+
+def _ids(v) -> list[int]:
+    return [int(x) for x in v or []]
+
+
+@_gift_route
+async def gift_collection_create(request, d):
+    return {"collection": await gifts.collection_create(int(d["owner_id"]), d.get("title", ""), _ids(d.get("gift_ids")))}
+
+
+@_gift_route
+async def gift_collection_update(request, d):
+    return {"collection": await gifts.collection_update(int(d["owner_id"]), int(d["collection_id"]), d.get("title"),
+                                                        _ids(d.get("delete")), _ids(d.get("add")), _ids(d.get("order")))}
+
+
+@_gift_route
+async def gift_collection_delete(request, d):
+    await gifts.collection_delete(int(d["owner_id"]), int(d["collection_id"]))
+    return {}
+
+
+@_gift_route
+async def gift_collections_reorder(request, d):
+    await gifts.collections_reorder(int(d["owner_id"]), _ids(d.get("order")))
+    return {}
 
 
 @_gift_route
@@ -308,6 +343,11 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/gifts/convert", gifts_convert)
     app.router.add_post("/api/gifts/save", gifts_save)
     app.router.add_post("/api/gifts/pin", gifts_pin)
+    app.router.add_get("/api/gifts/collections/{owner_id}", gift_collections)
+    app.router.add_post("/api/gifts/collections/create", gift_collection_create)
+    app.router.add_post("/api/gifts/collections/update", gift_collection_update)
+    app.router.add_post("/api/gifts/collections/delete", gift_collection_delete)
+    app.router.add_post("/api/gifts/collections/reorder", gift_collections_reorder)
     app.router.add_post("/api/gifts/price", gifts_price)
     app.router.add_get("/api/gifts/resale/{type_id}", gifts_resale)
     app.router.add_post("/api/gifts/buy_resale", gifts_buy_resale)

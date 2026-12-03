@@ -178,6 +178,22 @@ class MarketLot(Base):
     updated_at: Mapped[int | None] = mapped_column(Integer)
 
 
+class GiftCollection(Base):
+    """A named group of gifts on a user's profile (the Gifts tab)."""
+    __tablename__ = "gift_collections"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, index=True)       # LarpGram user id
+    title: Mapped[str] = mapped_column(String(64))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class GiftCollectionItem(Base):
+    __tablename__ = "gift_collection_items"
+    collection_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    gift_id: Mapped[int] = mapped_column(Integer, primary_key=True)     # user_gifts.id
+    pos: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class StarsTx(Base):
     """Every change of a wallet (stars or TON), shown as the Stars / TON history in the app."""
     __tablename__ = "stars_tx"
