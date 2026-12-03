@@ -152,6 +152,11 @@ async def gifts_list(request, _):
 
 
 @_gift_route
+async def gifts_value(request, _):
+    return await gifts.value_info(request.match_info["slug"])
+
+
+@_gift_route
 async def gift_collections(request, _):
     q = request.query
     return {"collections": await gifts.collections(int(request.match_info["owner_id"]), int(q.get("viewer", 0)))}
@@ -337,6 +342,7 @@ def build_app(bot: Bot) -> web.Application:
     app.router.add_post("/api/gifts/send", gifts_send)
     app.router.add_get("/api/gifts/item/{gift_id}", gifts_item)
     app.router.add_get("/api/gifts/slug/{slug}", gifts_slug)
+    app.router.add_get("/api/gifts/value/{slug}", gifts_value)
     app.router.add_get("/api/gifts/user/{owner_id}", gifts_list)
     app.router.add_post("/api/gifts/upgrade", gifts_upgrade)
     app.router.add_post("/api/gifts/transfer", gifts_transfer)

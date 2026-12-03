@@ -540,3 +540,28 @@ async def collections_reorder(owner_id: int, order: list[int]) -> None:
             if cid in rows:
                 rows[cid].sort = p
         await s.commit()
+
+
+async def value_info(slug: str) -> dict:
+    """Prices of an NFT for the "value" sheet: first sale, last resale, market floor and average."""
+    async with Session() as s:
+        g = (await s.execute(select(UserGift).where(UserGift.slug == slug))).scalar_one_or_none()
+        if not g:
+            raise GiftError("STARGIFT_SLUG_INVALID")
+        t = await s.get(GiftType, g.gift_type_id)
+        last = (await s.execute(select(StarsTx).where(StarsTx.gift_id == g.id, StarsTx.kind == "resale_sell",
+                                                      StarsTx.stars > 0)
+                                .order_by(StarsTx.id.desc()).limit(1))).scalar_one_or_none()
+        type_gifts = select(UserGift.id).where(UserGift.gift_type_id == t.id)
+        avg = await s.scalar(select(func.avg(StarsTx.stars)).where(
+            StarsTx.kind == "resale_sell", StarsTx.stars > 0, StarsTx.gift_id.in_(type_gifts)))
+        row = (await s.execute(select(func.min(UserGift.resell_stars), func.count()).where(
+            UserGift.gift_type_id == t.id, UserGift.resell_since.is_not(None),
+            UserGift.resell_stars.is_not(None)))).one()
+        floor, listed = row[0], row[1]
+        initial = t.stars + t.upgrade_stars
+        value = last.stars if last else (int(avg) if avg else (floor or initial))
+        return {"initial_date": g.upgraded_at or g.date, "initial_stars": initial,
+                "last_date": last.date if last else None, "last_price": last.stars if last else None,
+                "floor": floor, "average": int(avg) if avg else None, "listed": listed,
+                "value": value, "value_is_average": not last and bool(avg)}
