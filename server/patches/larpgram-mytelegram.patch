@@ -1792,6 +1792,19 @@ index 4962d25..085d6b1 100644
 +    }
  }
 \ No newline at end of file
+diff --git a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
+index 21f1022..0e59b38 100644
+--- a/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
++++ b/source/src/MyTelegram.Messenger/Services/Impl/AppConfigHelper.g.cs
+@@ -604,7 +604,7 @@ public partial class AppConfigHelper
+                 new TJsonObjectValue { Key = "sponsored_links_inapp_allow", Value = new TJsonBool { Value = false } },
+ 
+                 // If true, gifts » must be disabled. (boolean)
+-                new TJsonObjectValue { Key = "stargifts_blocked", Value = new TJsonBool { Value = true } },
++                new TJsonObjectValue { Key = "stargifts_blocked", Value = new TJsonBool { Value = false } },
+ 
+                 //  
+                 new TJsonObjectValue { Key = "stargifts_collection_gifts_limit", Value = new TJsonNumber { Value = 500 } },
 diff --git a/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs b/source/src/MyTelegram.Messenger/Services/LarpGram/LarpBotClient.cs
 new file mode 100644
 index 0000000..a2a5c37

@@ -54,6 +54,8 @@ services:
     # MinIO no longer publishes minio/minio on Docker Hub: same server, community build
     image: cleanstart/minio@sha256:cf7e9503b8f1d455bbda7c679c84a6768dca45c7685adb66754adf18ee35d192
     user: "0:0"   # data folder is created by docker as root
+    healthcheck:   # this image has wget, not curl
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9000/minio/health/live"]
     logging: *logging
 
   gateway-server:
