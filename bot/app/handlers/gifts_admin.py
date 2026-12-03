@@ -187,13 +187,27 @@ async def new_gift_file(m: Message, state: FSMContext, bot: Bot):
                    "Тираж 0 — без лимита. Например: <code>Space Cat | 50 | 100 | 0</code>")
 
 
+def _num(text: str) -> int | None:
+    """'50', '50⭐', '50 ⭐', '20‰', '1 000', '∞' (= 0) -> int"""
+    t = text.strip()
+    if t in ("∞", "-", "—", "нет"):
+        return 0
+    digits = "".join(ch for ch in t if ch.isdigit())
+    rest = "".join(ch for ch in t if not ch.isdigit() and not ch.isspace())
+    if not digits or rest.strip("⭐‰%*шт.звёздзвезд") not in ("",):
+        return None
+    return int(digits)
+
+
 @router.message(NewGift.meta, F.text)
 async def new_gift_meta(m: Message, state: FSMContext):
     parts = [p.strip() for p in m.text.split("|")]
-    if len(parts) != 4 or not parts[0] or not all(p.isdigit() for p in parts[1:]):
-        await m.answer("Формат: <code>Название | цена | цена улучшения | тираж</code>")
+    nums = [_num(p) for p in parts[1:]]
+    if len(parts) != 4 or not parts[0] or None in nums:
+        await m.answer("Формат: <code>Название | цена | цена улучшения | тираж</code>\n"
+                       "Например: <code>Спотти | 50 | 25 | 100</code>")
         return
-    title, stars, upgrade, limit = parts[0][:64], int(parts[1]), int(parts[2]), int(parts[3])
+    title, (stars, upgrade, limit) = parts[0][:64], nums
     if stars < 1:
         await m.answer("Цена должна быть больше 0.")
         return
@@ -227,9 +241,11 @@ async def new_attr_file(m: Message, state: FSMContext, bot: Bot):
 @router.message(NewAttr.meta, F.text)
 async def new_attr_meta(m: Message, state: FSMContext):
     parts = [p.strip() for p in m.text.split("|")]
-    if len(parts) != 2 or not parts[0] or not parts[1].isdigit() or not 1 <= int(parts[1]) <= 1000:
-        await m.answer("Формат: <code>Название | редкость‰</code> (1–1000)")
+    rarity = _num(parts[1]) if len(parts) == 2 else None
+    if len(parts) != 2 or not parts[0] or rarity is None or not 1 <= rarity <= 1000:
+        await m.answer("Формат: <code>Название | редкость‰</code> (1–1000), например <code>Gold | 20</code>")
         return
+    parts[1] = str(rarity)
     d = await state.get_data()
     async with Session() as s:
         s.add(GiftAttr(kind=d["kind"], gift_type_id=d["gift_type_id"], name=parts[0][:64],
